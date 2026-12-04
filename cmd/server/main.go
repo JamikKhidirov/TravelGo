@@ -222,14 +222,14 @@ func main() {
 		c.JSON(code, gin.H{"success": dbStatus == "ok", "data": gin.H{
 			"status":  status,
 			"db":      dbStatus,
-			"version": "1.5.0",
+			"version": "1.6.0",
 			"env":     cfg.App.Env,
 			"uptime":  time.Since(startedAt).Round(time.Second).String(),
 		}})
 	})
 	r.GET("/version", func(c *gin.Context) {
 		c.JSON(200, gin.H{"success": true, "data": gin.H{
-			"name": "GoTravel API", "version": "1.5.0", "env": cfg.App.Env,
+			"name": "GoTravel API", "version": "1.6.0", "env": cfg.App.Env,
 		}})
 	})
 
@@ -286,7 +286,7 @@ func main() {
 	go func() {
 		port := strconv.Itoa(cfg.App.Port)
 		slog.Info("================================================")
-		slog.Info("GoTravel API started", "env", cfg.App.Env, "version", "1.5.0")
+		slog.Info("GoTravel API started", "env", cfg.App.Env, "version", "1.6.0")
 		slog.Info("REST API:  http://localhost:" + port)
 		for _, u := range lanURLs(cfg.App.Port) {
 			slog.Info("LAN API:   " + u)

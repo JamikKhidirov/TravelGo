@@ -4,7 +4,7 @@ const swaggerSpec = `openapi: 3.0.3
 info:
   title: GoTravel API
   description: Travel service in Go. Aggregates destinations and tours from multiple MSP servers, stores data in PostgreSQL, caches in Redis, streams realtime geolocation over WebSocket and exposes REST endpoints. Version 1.5 adds full authentication tracking (devices, IP history, login history, audit events, admin security tooling).
-  version: 1.5.0
+  version: 1.6.0
 servers:
   - url: http://localhost:8080
     description: Local Docker

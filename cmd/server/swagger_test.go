@@ -17,8 +17,8 @@ func TestSwaggerSpecIsValidYAML(t *testing.T) {
 	if !ok {
 		t.Fatal("missing info section")
 	}
-	if got := info["version"]; got != "1.5.0" {
-		t.Fatalf("version = %v, want 1.5.0", got)
+	if got := info["version"]; got != "1.6.0" {
+		t.Fatalf("version = %v, want 1.6.0", got)
 	}
 	paths, ok := doc["paths"].(map[string]interface{})
 	if !ok {

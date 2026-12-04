@@ -477,8 +477,8 @@ docker compose up -d --build
 Релиз создаётся автоматически при пуше тега `v*`:
 
 ```bash
-git tag v1.5.0
-git push origin v1.5.0
+git tag v1.6.0
+git push origin v1.6.0
 ```
 
 GitHub Actions соберёт и приложит к релизу:
