@@ -588,6 +588,7 @@ type CleanupResult struct {
 	DeletedCodes    int64
 	DeletedEvents   int64
 	DeletedIPs      int64
+	DeletedJobs     int64
 }
 
 func (r *TravelRepository) CleanupExpired(ctx context.Context, eventRetention time.Duration) (CleanupResult, error) {
@@ -621,6 +622,14 @@ func (r *TravelRepository) CleanupExpired(ctx context.Context, eventRetention ti
 		return out, err
 	}
 	out.DeletedIPs, _ = res.RowsAffected()
+
+	// Sync history is useful for a month, then it is noise.
+	res, err = r.db.ExecContext(ctx, r.db.Rebind(
+		"DELETE FROM sync_jobs WHERE created_at < NOW() - INTERVAL '30 days'"))
+	if err != nil {
+		return out, err
+	}
+	out.DeletedJobs, _ = res.RowsAffected()
 	return out, nil
 }
 

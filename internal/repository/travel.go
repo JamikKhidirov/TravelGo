@@ -185,7 +185,7 @@ func (r *TravelRepository) GetDestinationByID(ctx context.Context, id uuid.UUID)
 func (r *TravelRepository) CreateTour(ctx context.Context, t *model.Tour) error {
 	query := `
 		INSERT INTO tours (id, destination_id, title, description, price, currency, duration_days, start_date, end_date, available, image_url, source, external_id, owner_id)
-		VALUES (:id, :destination_id, :title, :description, :price, :currency, :duration_days, :start_date, :end_date, :available, :image_url, :source, :external_id, NULLIF(:owner_id, CAST('00000000-0000-0000-0000-000000000000' AS uuid)))
+		VALUES (:id, NULLIF(:destination_id, CAST('00000000-0000-0000-0000-000000000000' AS uuid)), :title, :description, :price, :currency, :duration_days, :start_date, :end_date, :available, :image_url, :source, :external_id, NULLIF(:owner_id, CAST('00000000-0000-0000-0000-000000000000' AS uuid)))
 		ON CONFLICT (source, external_id) DO UPDATE SET
 			destination_id = EXCLUDED.destination_id,
 			title = EXCLUDED.title,

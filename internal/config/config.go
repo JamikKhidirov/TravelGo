@@ -17,6 +17,7 @@ type Config struct {
 	Kafka     KafkaConfig     `yaml:"kafka"`
 	Server    ServerConfig    `yaml:"server"`
 	Mock      MockConfig      `yaml:"mock"`
+	Sync      SyncConfig      `yaml:"sync"`
 	Security  SecurityConfig  `yaml:"security"`
 	RateLimit RateLimitConfig `yaml:"rate_limit"`
 }
@@ -61,6 +62,58 @@ type ServerConfig struct {
 type MockConfig struct {
 	Enabled bool   `yaml:"enabled"`
 	BaseURL string `yaml:"base_url"`
+}
+
+// SyncConfig controls the background catalog synchronisation.
+type SyncConfig struct {
+	Enabled         *bool `yaml:"enabled"`
+	IntervalMinutes int   `yaml:"interval_minutes"`
+	OnStart         bool  `yaml:"on_start"`
+	TimeoutSeconds  int   `yaml:"timeout_seconds"`
+}
+
+// SyncEnabled reports whether the background sync loop is enabled (default: on).
+func (c *Config) SyncEnabled() bool {
+	if c.Sync.Enabled == nil {
+		return true
+	}
+	return *c.Sync.Enabled
+}
+
+// SyncInterval returns the configured sync period.
+func (c *Config) SyncInterval() time.Duration {
+	if c.Sync.IntervalMinutes <= 0 {
+		return 0
+	}
+	return time.Duration(c.Sync.IntervalMinutes) * time.Minute
+}
+
+// SyncTimeout returns the per-run sync deadline.
+func (c *Config) SyncTimeout() time.Duration {
+	if c.Sync.TimeoutSeconds <= 0 {
+		return 2 * time.Minute
+	}
+	return time.Duration(c.Sync.TimeoutSeconds) * time.Second
+}
+
+// AllowedOrigins parses the comma-separated CORS origin list.
+// An empty value or "*" allows every origin.
+func (c *Config) AllowedOrigins() []string {
+	raw := strings.TrimSpace(c.Server.Origin)
+	if raw == "" {
+		return []string{"*"}
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if v := strings.TrimSpace(p); v != "" {
+			out = append(out, v)
+		}
+	}
+	if len(out) == 0 {
+		return []string{"*"}
+	}
+	return out
 }
 
 // SecurityConfig controls proxy trust, auth hardening and data retention.
@@ -193,6 +246,29 @@ func (c *Config) applyEnvOverrides() {
 			c.RateLimit.AuthRequestsPerMinute = n
 		}
 	}
+	if v := os.Getenv("SERVER_ORIGIN"); v != "" {
+		c.Server.Origin = v
+	}
+	if v := os.Getenv("MOCK_ENABLED"); v != "" {
+		c.Mock.Enabled = v == "true" || v == "1"
+	}
+	if v := os.Getenv("SYNC_ENABLED"); v != "" {
+		b := v == "true" || v == "1"
+		c.Sync.Enabled = &b
+	}
+	if v := os.Getenv("SYNC_INTERVAL_MINUTES"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			c.Sync.IntervalMinutes = n
+		}
+	}
+	if v := os.Getenv("SYNC_ON_START"); v != "" {
+		c.Sync.OnStart = v == "true" || v == "1"
+	}
+	if v := os.Getenv("SYNC_TIMEOUT_SECONDS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			c.Sync.TimeoutSeconds = n
+		}
+	}
 }
 
 func (c *Config) validate() error {
@@ -231,6 +307,12 @@ func (c *Config) validate() error {
 	}
 	if c.RateLimit.AuthRequestsPerMinute <= 0 {
 		c.RateLimit.AuthRequestsPerMinute = 10
+	}
+	if c.Sync.IntervalMinutes <= 0 {
+		c.Sync.IntervalMinutes = 60
+	}
+	if c.Sync.TimeoutSeconds <= 0 {
+		c.Sync.TimeoutSeconds = 120
 	}
 	// Header-based identity is a development-only shortcut.
 	if c.App.Env == "production" {

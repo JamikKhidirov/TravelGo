@@ -33,6 +33,7 @@ func StartJanitor(ctx context.Context, repo *repository.TravelRepository, interv
 			"deleted_oauth_codes", res.DeletedCodes,
 			"deleted_events", res.DeletedEvents,
 			"deleted_session_ips", res.DeletedIPs,
+			"deleted_sync_jobs", res.DeletedJobs,
 		)
 	}
 

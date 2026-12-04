@@ -209,6 +209,34 @@ curl -X POST http://localhost:8080/api/v1/tours \
 | POST | `/api/v1/sync` | Синхронизация всех источников |
 | GET | `/api/v1/sync/jobs` | История синхронизаций |
 
+`POST /api/v1/sync` (и `/api/v1/admin/sync`) возвращает отчёт:
+
+```json
+{
+  "success": true,
+  "data": {
+    "started_at": "2026-12-04T20:58:58Z",
+    "finished_at": "2026-12-04T20:58:59Z",
+    "duration_ms": 1325,
+    "records": 388,
+    "failed": 0,
+    "sources": [
+      {"source": "cityapi_free", "destinations": 97, "tours": 97, "tickets": 0, "records": 194, "failed": 0, "duration_ms": 644},
+      {"source": "msp2_server", "destinations": 18, "tours": 20, "tickets": 16, "records": 54, "failed": 0, "duration_ms": 181}
+    ]
+  }
+}
+```
+
+Статусы:
+
+| Код | Значение |
+|---|---|
+| `200` | синхронизация выполнена (частичные ошибки видны в `failed`/`sources[].error`) |
+| `409` | уже идёт другая синхронизация (фоновая или ручная) |
+| `502` | все источники упали, `records = 0` |
+| `501` | sync не сконфигурирован |
+
 ### Auth
 
 | Метод | Путь | Описание |

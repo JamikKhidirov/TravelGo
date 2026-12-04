@@ -104,11 +104,63 @@ docker compose up -d --build
 | Health | http://localhost:8080/health |
 | WebSocket | ws://localhost:8080/ws?room=global |
 
-Первичная синхронизация:
+### Доступ из локальной сети (Wi-Fi)
+
+Сервер слушает все интерфейсы (`0.0.0.0:8080`), поэтому клиенты в той же
+Wi-Fi-сети могут обращаться к нему по IP машины, а не только по `localhost`:
+
+```bash
+# узнать IP (Windows)
+ipconfig | findstr IPv4
+
+# проверить с телефона/другого ПК
+http://192.168.31.15:8080/health
+http://192.168.31.15:8080/api/v1/destinations
+```
+
+При старте сервер пишет в лог строку `LAN API: http://<ip>:8080`. Если с другого
+устройства не открывается — разрешите входящие соединения на порт 8080 в
+брандмауэре Windows (для Docker Desktop правило обычно создаётся автоматически,
+но профиль сети должен быть Private/Domain).
+
+CORS настраивается в `configs/config.yaml` (или `SERVER_ORIGIN`):
+
+```yaml
+server:
+  origin: "*"   # или список: "http://localhost:3000,http://192.168.31.15:5173"
+```
+
+`*` разрешает любой origin без credentials; явный список возвращает origin
+вызывающего и включает `Access-Control-Allow-Credentials`.
+
+### Синхронизация данных
+
+Каталог (направления, туры, билеты) наполняется фоновой синхронизацией из
+источников. По умолчанию она включена, запускается при старте и повторяется
+каждые 60 минут:
+
+```yaml
+sync:
+  enabled: true
+  interval_minutes: 60
+  on_start: true
+  timeout_seconds: 120
+```
+
+Переопределяется переменными `SYNC_ENABLED`, `SYNC_INTERVAL_MINUTES`,
+`SYNC_ON_START`, `SYNC_TIMEOUT_SECONDS`. Ручной запуск:
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/sync
 ```
+
+Ответ содержит отчёт по источникам (`records`, `failed`, `sources`). Параллельный
+запуск возвращает `409`, полный отказ всех источников — `502`. Данные пишутся в
+PostgreSQL с upsert по `(source, external_id)`, поэтому повторный sync обновляет
+записи, а не дублирует их.
+
+`/health` проверяет подключение к БД: `200` при `db: ok`, `503` при `db: down`
+(используется в healthcheck Docker).
 
 Остановка:
 
@@ -310,13 +362,21 @@ curl "http://localhost:8080/api/v1/cities/Moscow/packages"
 
 Источники синхронизации:
 
-| Источник | Данные |
-|---|---|
-| `mock_msp_server` | направления, туры, билеты (flight/train/bus) |
-| `msp2_server` | направления, туры, билеты |
-| `cityapi_free` | публичный парсер стран и столиц |
-| `flight_msp_server` | авиабилеты |
-| `rail_msp_server` | ЖД-билеты |
+| Источник | Тип | Данные |
+|---|---|---|
+| `cityapi_free` | внешний API | реальные страны и столицы из `https://api.cityapi.org/v1/countries` |
+| `mock_msp_server` | синтетика | направления, туры, билеты (flight/train/bus) |
+| `msp2_server` | синтетика | направления, туры, билеты |
+| `flight_msp_server` | синтетика | авиабилеты |
+| `rail_msp_server` | синтетика | ЖД-билеты |
+
+Реальный внешний источник — только `cityapi_free`: данные тянутся по HTTP,
+парсятся и сохраняются в PostgreSQL. Бесплатный тариф CityAPI отдаёт максимум
+`?limit=100` и блокирует cursor-пагинацию (`Pagination depth limit reached`),
+поэтому за один sync загружается одна страница (до 100 стран → 100 направлений и
+100 туров). Остальные источники генерируют данные локально без HTTP и нужны для
+демонстрации агрегации нескольких MSP; `mock_msp_server` отключается через
+`mock.enabled: false` (или `MOCK_ENABLED=false`).
 
 Все билеты сохраняются в таблицу `tickets` с уникальностью `(source, external_id)`, поэтому повторный sync обновляет данные, а не плодит дубликаты. Клиент получает объединённый список из `/api/v1/tickets`.
 

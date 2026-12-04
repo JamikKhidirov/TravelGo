@@ -166,3 +166,71 @@ func TestRateLimitCanBeDisabled(t *testing.T) {
 		t.Fatal("rate limiting should be disabled by env")
 	}
 }
+
+func TestSyncDefaults(t *testing.T) {
+	path := writeConfig(t, minimalConfig)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.SyncEnabled() {
+		t.Fatal("sync should be enabled by default")
+	}
+	if got := cfg.SyncInterval(); got != 60*time.Minute {
+		t.Fatalf("SyncInterval = %v, want 60m", got)
+	}
+	if got := cfg.SyncTimeout(); got != 2*time.Minute {
+		t.Fatalf("SyncTimeout = %v, want 2m", got)
+	}
+}
+
+func TestSyncEnvOverrides(t *testing.T) {
+	t.Setenv("SYNC_ENABLED", "false")
+	t.Setenv("SYNC_INTERVAL_MINUTES", "15")
+	t.Setenv("SYNC_ON_START", "true")
+	t.Setenv("SYNC_TIMEOUT_SECONDS", "30")
+	path := writeConfig(t, minimalConfig)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.SyncEnabled() {
+		t.Fatal("sync should be disabled by env")
+	}
+	if got := cfg.SyncInterval(); got != 15*time.Minute {
+		t.Fatalf("SyncInterval = %v, want 15m", got)
+	}
+	if !cfg.Sync.OnStart {
+		t.Fatal("Sync.OnStart should be enabled by env")
+	}
+	if got := cfg.SyncTimeout(); got != 30*time.Second {
+		t.Fatalf("SyncTimeout = %v, want 30s", got)
+	}
+}
+
+func TestAllowedOrigins(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want []string
+	}{
+		{"default wildcard", "", []string{"*"}},
+		{"explicit wildcard", "*", []string{"*"}},
+		{"list", "http://localhost:3000, http://192.168.31.15:5173", []string{"http://localhost:3000", "http://192.168.31.15:5173"}},
+		{"blank entries ignored", " , http://a.test , ", []string{"http://a.test"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{Server: ServerConfig{Origin: tc.raw}}
+			got := cfg.AllowedOrigins()
+			if len(got) != len(tc.want) {
+				t.Fatalf("AllowedOrigins = %v, want %v", got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Fatalf("AllowedOrigins = %v, want %v", got, tc.want)
+				}
+			}
+		})
+	}
+}

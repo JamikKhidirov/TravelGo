@@ -29,11 +29,20 @@ kafka:
   consumer_group: travel-app
 
 server:
+  # CORS: "*" or a comma-separated list of allowed origins,
+  # e.g. "http://localhost:3000,http://192.168.31.15:5173".
   origin: "*"
 
 mock:
   enabled: true
   base_url: http://localhost:8081
+
+sync:
+  # Background catalog sync: pulls destinations/tours/tickets from the sources.
+  enabled: true
+  interval_minutes: 60
+  on_start: true
+  timeout_seconds: 120
 
 security:
   # Empty list disables X-Forwarded-For trust (safe default).

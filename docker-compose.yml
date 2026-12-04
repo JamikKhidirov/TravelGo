@@ -52,8 +52,20 @@ services:
       KAFKA_BROKERS: localhost:9092
       FCM_SERVER_KEY: ${FCM_SERVER_KEY:-}
       JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+      SERVER_ORIGIN: ${SERVER_ORIGIN:-*}
+      MOCK_ENABLED: ${MOCK_ENABLED:-true}
+      SYNC_ENABLED: ${SYNC_ENABLED:-true}
+      SYNC_INTERVAL_MINUTES: ${SYNC_INTERVAL_MINUTES:-60}
+      SYNC_ON_START: ${SYNC_ON_START:-true}
+      SYNC_TIMEOUT_SECONDS: ${SYNC_TIMEOUT_SECONDS:-120}
     volumes:
       - ./configs/config.yaml:/configs/config.yaml
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
 
 volumes:

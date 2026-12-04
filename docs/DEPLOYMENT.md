@@ -111,6 +111,29 @@ rate_limit:
 `AUTH_LOCKOUT_MINUTES`, `RATE_LIMIT_ENABLED`, `RATE_LIMIT_PER_MINUTE`,
 `AUTH_RATE_LIMIT_PER_MINUTE`.
 
+### CORS и фоновая синхронизация
+
+CORS задаётся в `server.origin` (`SERVER_ORIGIN`) — `*` или список origin'ов через
+запятую. Для продакшена с браузерным клиентом лучше явный список:
+
+```env
+SERVER_ORIGIN=https://travel.example.com
+```
+
+Фоновая синхронизация каталога:
+
+```env
+SYNC_ENABLED=true
+SYNC_INTERVAL_MINUTES=60
+SYNC_ON_START=true
+SYNC_TIMEOUT_SECONDS=120
+MOCK_ENABLED=false
+```
+
+`MOCK_ENABLED=false` отключает синтетический `mock_msp_server`; реальные данные
+из CityAPI продолжают загружаться. Ручной и фоновый запуск используют общий
+мьютекс, поэтому параллельный запрос вернёт `409`.
+
 ## 6. Запуск
 
 ```bash
@@ -126,6 +149,11 @@ curl http://127.0.0.1:8080/health
 curl -X POST http://127.0.0.1:8080/api/v1/sync
 curl "http://127.0.0.1:8080/api/v1/tickets?page_size=5"
 ```
+
+`/health` возвращает `200` при доступной БД и `503` (`status: degraded`,
+`db: down`) при недоступной — это же используется в Docker healthcheck. При
+старте в логах есть строки `catalog sync scheduled` и `LAN API: http://<ip>:8080`
+— последняя показывает адрес для клиентов в той же сети.
 
 ## 7. Reverse proxy и HTTPS
 

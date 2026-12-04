@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -122,6 +123,11 @@ func main() {
 	flightSrc := transport.NewFlightSource()
 	railSrc := transport.NewRailSource()
 
+	sources := []service.Source{msp2Src, scraperSrc, flightSrc, railSrc}
+	if cfg.Mock.Enabled {
+		sources = append(sources, mockSrc)
+	}
+
 	jwtSecret := os.Getenv("JWT_SECRET")
 	if jwtSecret == "" {
 		if cfg.App.Env == "production" {
@@ -148,7 +154,7 @@ func main() {
 	voucherSvc := service.NewVoucherService(repo)
 	ticketSvc := service.NewTicketService(repo)
 	pushSvc := service.NewPushService(repo)
-	syncSvc := service.NewSyncService(repo, mockSrc, msp2Src, scraperSrc, flightSrc, railSrc)
+	syncSvc := service.NewSyncService(repo, sources...)
 
 	_ = cacheStore
 	_ = eventBroker
@@ -176,6 +182,7 @@ func main() {
 	r.Use(
 		middleware.RequestID(),
 		middleware.SecurityHeaders(),
+		middleware.CORS(cfg.AllowedOrigins()),
 		gin.Logger(),
 		gin.Recovery(),
 		middleware.AdaptiveRateLimit(globalLimiter, authLimiter),
@@ -196,8 +203,29 @@ func main() {
 
 	h.RegisterRoutes(r, authMW)
 
+	startedAt := time.Now()
+
 	r.GET("/health", func(c *gin.Context) {
-		c.JSON(200, gin.H{"success": true, "data": gin.H{"status": "ok"}})
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		defer cancel()
+		dbStatus := "ok"
+		if err := db.PingContext(ctx); err != nil {
+			dbStatus = "down"
+			slog.Warn("health check: database unreachable", "err", err)
+		}
+		status := "ok"
+		code := http.StatusOK
+		if dbStatus != "ok" {
+			status = "degraded"
+			code = http.StatusServiceUnavailable
+		}
+		c.JSON(code, gin.H{"success": dbStatus == "ok", "data": gin.H{
+			"status":  status,
+			"db":      dbStatus,
+			"version": "1.5.0",
+			"env":     cfg.App.Env,
+			"uptime":  time.Since(startedAt).Round(time.Second).String(),
+		}})
 	})
 	r.GET("/version", func(c *gin.Context) {
 		c.JSON(200, gin.H{"success": true, "data": gin.H{
@@ -218,13 +246,26 @@ func main() {
 	pushH.RegisterRoutes(api, authMW)
 	adminH.RegisterRoutes(api, authMW.RequireRoles("admin"))
 
+	// Background workers share one context so shutdown cancels both.
+	appCtx, stopApp := context.WithCancel(context.Background())
+	defer stopApp()
+
 	// Security janitor: expires stale sessions and trims the audit trail.
-	janitorCtx, stopJanitor := context.WithCancel(context.Background())
-	defer stopJanitor()
-	go service.StartJanitor(janitorCtx, repo,
+	go service.StartJanitor(appCtx, repo,
 		time.Duration(cfg.Security.SessionCleanupMinutes)*time.Minute,
 		time.Duration(cfg.Security.EventRetentionDays)*24*time.Hour,
 	)
+
+	// Catalog sync: keeps destinations/tours/tickets fresh from the sources.
+	if cfg.SyncEnabled() {
+		syncSvc.StartScheduler(appCtx, cfg.SyncInterval(), cfg.Sync.OnStart, cfg.SyncTimeout())
+		slog.Info("catalog sync scheduled",
+			"interval", cfg.SyncInterval().String(),
+			"on_start", cfg.Sync.OnStart,
+			"timeout", cfg.SyncTimeout().String(),
+			"sources", len(sources),
+		)
+	}
 
 	wsHub := handler.NewWSHub()
 	go wsHub.Run()
@@ -243,12 +284,16 @@ func main() {
 	}
 
 	go func() {
+		port := strconv.Itoa(cfg.App.Port)
 		slog.Info("================================================")
-		slog.Info("GoTravel API started")
-		slog.Info("REST API:  http://localhost:" + strconv.Itoa(cfg.App.Port))
-		slog.Info("Swagger UI: http://localhost:" + strconv.Itoa(cfg.App.Port) + "/swagger/index.html")
-		slog.Info("WebSocket: ws://localhost:" + strconv.Itoa(cfg.App.Port) + "/ws/events")
-		slog.Info("Health:    http://localhost:" + strconv.Itoa(cfg.App.Port) + "/health")
+		slog.Info("GoTravel API started", "env", cfg.App.Env, "version", "1.5.0")
+		slog.Info("REST API:  http://localhost:" + port)
+		for _, u := range lanURLs(cfg.App.Port) {
+			slog.Info("LAN API:   " + u)
+		}
+		slog.Info("Swagger UI: http://localhost:" + port + "/swagger/index.html")
+		slog.Info("WebSocket: ws://localhost:" + port + "/ws/events")
+		slog.Info("Health:    http://localhost:" + port + "/health")
 		slog.Info("================================================")
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("server error", "err", err)
@@ -268,4 +313,37 @@ func main() {
 	}
 
 	slog.Info("server stopped")
+}
+
+// lanURLs lists non-loopback IPv4 addresses so the startup log shows the URLs
+// that phones and laptops on the same Wi-Fi network can use.
+func lanURLs(port int) []string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var urls []string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip == nil || ip.IsLoopback() || ip.To4() == nil || ip.IsLinkLocalUnicast() {
+				continue
+			}
+			urls = append(urls, "http://"+ip.String()+":"+strconv.Itoa(port))
+		}
+	}
+	return urls
 }

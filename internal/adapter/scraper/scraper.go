@@ -5,22 +5,38 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"go-travel/internal/model"
 )
 
+// defaultPageSize is the largest page the free CityAPI tier serves reliably.
+// The cursor endpoint is blocked with "Pagination depth limit reached", so one
+// page of 100 countries is the practical maximum for an unauthenticated call.
+const defaultPageSize = 100
+
 type CityAPISource struct {
-	baseURL string
-	client  *http.Client
+	baseURL  string
+	pageSize int
+	client   *http.Client
+
+	mu       sync.Mutex
+	cached   []cityAPICountry
+	cachedAt time.Time
+	cacheTTL time.Duration
 }
 
 func NewCityAPISource() *CityAPISource {
 	return &CityAPISource{
-		baseURL: "https://api.cityapi.org",
-		client:  &http.Client{Timeout: 20 * time.Second},
+		baseURL:  "https://api.cityapi.org",
+		pageSize: defaultPageSize,
+		client:   &http.Client{Timeout: 30 * time.Second},
+		cacheTTL: 5 * time.Minute,
 	}
 }
 
@@ -28,21 +44,52 @@ func (s *CityAPISource) Name() string {
 	return "cityapi_free"
 }
 
-func (s *CityAPISource) doGet(ctx context.Context, path string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL+path, nil)
-	if err != nil {
-		return nil, err
+func (s *CityAPISource) doGet(ctx context.Context, url string) ([]byte, error) {
+	const attempts = 3
+	var lastErr error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", "go-travel-bot/1.0")
+		req.Header.Set("Accept", "application/json")
+
+		resp, err := s.client.Do(req)
+		if err != nil {
+			lastErr = err
+		} else {
+			body, readErr := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if readErr != nil {
+				lastErr = readErr
+			} else if resp.StatusCode == http.StatusOK {
+				return body, nil
+			} else {
+				lastErr = fmt.Errorf("unexpected status %d: %s", resp.StatusCode, truncate(body, 200))
+				// 4xx (except 429) will not get better with a retry.
+				if resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests {
+					return nil, lastErr
+				}
+			}
+		}
+
+		if attempt < attempts {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
+			}
+		}
 	}
-	req.Header.Set("User-Agent", "go-travel-bot/1.0")
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return nil, err
+	return nil, lastErr
+}
+
+func truncate(b []byte, n int) string {
+	if len(b) <= n {
+		return string(b)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status %d", resp.StatusCode)
-	}
-	return io.ReadAll(resp.Body)
+	return string(b[:n]) + "..."
 }
 
 type cityAPICountry struct {
@@ -50,7 +97,6 @@ type cityAPICountry struct {
 	CommonName string  `json:"common_name"`
 	Capital    string  `json:"capital"`
 	Region     string  `json:"region"`
-	Subregion  string  `json:"subregion"`
 	Population int64   `json:"population"`
 	Latitude   float64 `json:"latitude"`
 	Longitude  float64 `json:"longitude"`
@@ -60,21 +106,62 @@ type cityAPICountry struct {
 type cityAPICountriesResp struct {
 	Data []cityAPICountry `json:"data"`
 	Meta struct {
-		HasMore bool `json:"has_more"`
+		Count   int    `json:"count"`
+		HasMore bool   `json:"has_more"`
+		NextCur string `json:"next_cursor"`
 	} `json:"meta"`
+	Error *struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
 }
 
-func (s *CityAPISource) FetchDestinations(ctx context.Context) ([]model.Destination, error) {
-	data, err := s.doGet(ctx, "/v1/countries")
+// countries fetches the country catalog once per sync run. Destinations and
+// tours are both built from it, so the short-lived cache halves the external
+// traffic and keeps the two lists consistent.
+func (s *CityAPISource) countries(ctx context.Context) ([]cityAPICountry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if len(s.cached) > 0 && time.Since(s.cachedAt) < s.cacheTTL {
+		return s.cached, nil
+	}
+
+	url := s.baseURL + "/v1/countries?limit=" + strconv.Itoa(s.pageSize)
+	data, err := s.doGet(ctx, url)
 	if err != nil {
 		return nil, err
 	}
 	var resp cityAPICountriesResp
 	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, fmt.Errorf("decode cityapi countries: %w", err)
+	}
+	if resp.Error != nil {
+		return nil, fmt.Errorf("cityapi error %s: %s", resp.Error.Code, resp.Error.Message)
+	}
+	if len(resp.Data) == 0 {
+		return nil, fmt.Errorf("cityapi returned no countries")
+	}
+	if resp.Meta.HasMore {
+		// Free tier blocks cursor pagination, so log the truncation instead of
+		// silently pretending the catalog is complete.
+		slog.Info("cityapi catalog truncated by free tier",
+			"received", len(resp.Data), "has_more", resp.Meta.HasMore)
+	}
+
+	s.cached = resp.Data
+	s.cachedAt = time.Now()
+	return s.cached, nil
+}
+
+func (s *CityAPISource) FetchDestinations(ctx context.Context) ([]model.Destination, error) {
+	countries, err := s.countries(ctx)
+	if err != nil {
 		return nil, err
 	}
-	var dests []model.Destination
-	for _, c := range resp.Data {
+
+	dests := make([]model.Destination, 0, len(countries))
+	for _, c := range countries {
 		if c.Capital == "" {
 			continue
 		}
@@ -92,7 +179,7 @@ func (s *CityAPISource) FetchDestinations(ctx context.Context) ([]model.Destinat
 			Country:     c.CommonName,
 			City:        c.Capital,
 			Description: fmt.Sprintf("Destination in %s (%s). Population: %d", c.CommonName, c.Region, c.Population),
-			ImageURL:    "https://api.cityapi.org" + c.FlagURL,
+			ImageURL:    s.baseURL + c.FlagURL,
 			Rating:      rating,
 			PriceFrom:   price,
 			Currency:    "USD",
@@ -104,16 +191,11 @@ func (s *CityAPISource) FetchDestinations(ctx context.Context) ([]model.Destinat
 }
 
 func (s *CityAPISource) FetchTours(ctx context.Context) ([]model.Tour, error) {
-	data, err := s.doGet(ctx, "/v1/countries")
+	countries, err := s.countries(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var resp cityAPICountriesResp
-	if err := json.Unmarshal(data, &resp); err != nil {
-		return nil, err
-	}
 	now := time.Now()
-	var tours []model.Tour
 	titles := []string{
 		"City Highlights Tour",
 		"Cultural Discovery Package",
@@ -121,7 +203,10 @@ func (s *CityAPISource) FetchTours(ctx context.Context) ([]model.Tour, error) {
 		"Family Vacation Package",
 		"Weekend Getaway",
 	}
-	for i, c := range resp.Data {
+
+	tours := make([]model.Tour, 0, len(countries))
+	i := 0
+	for _, c := range countries {
 		if c.Capital == "" {
 			continue
 		}
@@ -138,10 +223,11 @@ func (s *CityAPISource) FetchTours(ctx context.Context) ([]model.Tour, error) {
 			StartDate:     start,
 			EndDate:       end,
 			Available:     true,
-			ImageURL:      "https://api.cityapi.org" + c.FlagURL,
+			ImageURL:      s.baseURL + c.FlagURL,
 			Source:        s.Name(),
 			ExternalID:    fmt.Sprintf("%s:tour:%s", s.Name(), c.ISOAlpha2),
 		})
+		i++
 	}
 	return tours, nil
 }

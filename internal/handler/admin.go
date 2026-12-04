@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -72,13 +73,24 @@ func (h *AdminHandler) stats(c *gin.Context) {
 }
 
 func (h *AdminHandler) sync(c *gin.Context) {
-	if h.syncSvc != nil {
-		if err := h.syncSvc.SyncAll(c.Request.Context()); err != nil {
-			c.JSON(http.StatusInternalServerError, model.Response{Success: false, Error: err.Error()})
-			return
-		}
+	if h.syncSvc == nil {
+		c.JSON(http.StatusNotImplemented, model.Response{Success: false, Error: "sync not configured"})
+		return
 	}
-	c.JSON(http.StatusOK, model.Response{Success: true, Data: gin.H{"message": "sync triggered"}})
+	report, err := h.syncSvc.SyncAllReport(c.Request.Context())
+	if errors.Is(err, service.ErrSyncInProgress) {
+		c.JSON(http.StatusConflict, model.Response{Success: false, Error: err.Error()})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, model.Response{Success: false, Error: err.Error()})
+		return
+	}
+	if report.Records == 0 && report.Failed > 0 {
+		c.JSON(http.StatusBadGateway, model.Response{Success: false, Error: "all sources failed", Data: report})
+		return
+	}
+	c.JSON(http.StatusOK, model.Response{Success: true, Data: report})
 }
 
 func (h *AdminHandler) listUsers(c *gin.Context) {
