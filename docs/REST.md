@@ -201,15 +201,55 @@ curl -X POST http://localhost:8080/api/v1/tours \
   }'
 ```
 
-### Events и Sync
+### Sources, Events и Sync
 
 | Метод | Путь | Описание |
 |---|---|---|
+| GET | `/api/v1/sources` | Подключённые источники, их тип, URL и возможности (публичный) |
 | GET | `/api/v1/events` | События (`aggregate`, `aggregate_id`, `limit`) |
-| POST | `/api/v1/sync` | Синхронизация всех источников |
-| GET | `/api/v1/sync/jobs` | История синхронизаций |
+| POST | `/api/v1/sync` | Синхронизация всех источников (admin) |
+| GET | `/api/v1/sync/jobs` | История синхронизаций (admin) |
 
-`POST /api/v1/sync` (и `/api/v1/admin/sync`) возвращает отчёт:
+`GET /api/v1/sources` не требует авторизации и помогает понять, откуда в каталоге
+появляются данные:
+
+```bash
+curl http://localhost:8080/api/v1/sources
+```
+
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "name": "countriesnow",
+      "kind": "public-api",
+      "description": "Страны и столицы из открытого CountriesNow API (без ключа).",
+      "url": "https://countriesnow.space/api/v0.1/countries/capital",
+      "requires_api_key": false,
+      "destinations": true,
+      "tours": true,
+      "tickets": false
+    },
+    {
+      "name": "bus_msp_server",
+      "kind": "msp",
+      "description": "Синтетический MSP автобусных билетов между городами. Без ключа, данные генерируются локально.",
+      "requires_api_key": false,
+      "destinations": false,
+      "tours": false,
+      "tickets": true
+    }
+  ],
+  "meta": { "count": 11 }
+}
+```
+
+`kind` принимает значения `public-api` (реальный HTTP-источник) и `msp`
+(локальный агрегатор). Полный справочник источников, лимитов и маппинга в БД —
+[docs/SOURCES.md](SOURCES.md).
+
+`POST /api/v1/sync` (и `/api/v1/admin/sync`) требует роль `admin` и возвращает отчёт:
 
 ```json
 {
@@ -222,7 +262,9 @@ curl -X POST http://localhost:8080/api/v1/tours \
     "failed": 0,
     "sources": [
       {"source": "cityapi_free", "destinations": 97, "tours": 97, "tickets": 0, "records": 194, "failed": 0, "duration_ms": 644},
-      {"source": "msp2_server", "destinations": 18, "tours": 20, "tickets": 16, "records": 54, "failed": 0, "duration_ms": 181}
+      {"source": "countriesnow", "destinations": 242, "tours": 242, "tickets": 0, "records": 484, "failed": 0, "duration_ms": 820},
+      {"source": "worldbank", "destinations": 218, "tours": 218, "tickets": 0, "records": 436, "failed": 0, "duration_ms": 811},
+      {"source": "bus_msp_server", "destinations": 0, "tours": 0, "tickets": 20, "records": 20, "failed": 0, "duration_ms": 2}
     ]
   }
 }
@@ -553,7 +595,7 @@ curl -X POST http://localhost:8080/api/v1/reviews \
 
 ### Tickets (flights, trains, buses)
 
-Backend acts as an aggregation layer: tickets are collected from several MSP sources and public parsers, merged into PostgreSQL and returned to clients from one API.
+Backend acts as an aggregation layer: tickets are collected from several MSP sources (all keyless) and merged into PostgreSQL, then returned to clients from one API. Which sources produce tickets is visible in `GET /api/v1/sources` and described in [docs/SOURCES.md](SOURCES.md).
 
 | Метод | Путь | Описание |
 |---|---|---|
@@ -641,11 +683,13 @@ curl -X POST http://localhost:8080/api/v1/admin/push \
 `from`, `to` (RFC3339 или `YYYY-MM-DD`), `limit` (<=500), `offset`.
 `/admin/security/stats?hours=24` возвращает счётчики, топ IP/устройств и разбивку по дням.
 
-## Swagger и Postman
+## Swagger, Postman и WebSocket
 
 - Swagger UI: [http://localhost:8080/swagger/index.html](http://localhost:8080/swagger/index.html)
 - OpenAPI YAML: [api/swagger/swagger.yaml](../api/swagger/swagger.yaml)
 - Postman collection: [postman/go-travel.postman_collection.json](../postman/go-travel.postman_collection.json)
+- WebSocket-протокол: [docs/WEBSOCKET.md](WEBSOCKET.md) — подключение, типы сообщений, presence, лимиты и примеры.
+- Источники данных: [docs/SOURCES.md](SOURCES.md) — что и откуда тянется, без API-ключей.
 
 ## Коды ответов
 
@@ -657,5 +701,8 @@ curl -X POST http://localhost:8080/api/v1/admin/push \
 | 401 | Неверные credentials |
 | 403 | Недостаточно прав / аккаунт или устройство заблокированы |
 | 404 | Не найдено |
+| 409 | Синхронизация уже выполняется |
 | 429 | Превышен rate limit или lockout после неудачных входов |
 | 500 | Внутренняя ошибка |
+| 501 | Функция не сконфигурирована (например, sync) |
+| 502 | Все источники синхронизации недоступны |

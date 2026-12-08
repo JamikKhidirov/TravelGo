@@ -32,8 +32,38 @@ type Source interface {
 	FetchTours(context.Context) ([]model.Tour, error)
 }
 
+// SourceDescriber is implemented by sources that can describe themselves for
+// the GET /api/v1/sources endpoint.
+type SourceDescriber interface {
+	Describe() model.SourceInfo
+}
+
 type TicketSource interface {
 	FetchTickets(context.Context) ([]model.Ticket, error)
+}
+
+// Sources returns metadata about every configured source, in registration
+// order. Sources that do not implement SourceDescriber get a safe default.
+func (s *SyncService) Sources() []model.SourceInfo {
+	out := make([]model.SourceInfo, 0, len(s.sources))
+	for _, src := range s.sources {
+		if d, ok := src.(SourceDescriber); ok {
+			out = append(out, d.Describe())
+			continue
+		}
+		info := model.SourceInfo{
+			Name:           src.Name(),
+			Kind:           "msp",
+			RequiresAPIKey: false,
+			Destinations:   true,
+			Tours:          true,
+		}
+		if _, ok := src.(TicketSource); ok {
+			info.Tickets = true
+		}
+		out = append(out, info)
+	}
+	return out
 }
 
 // SourceResult describes one source inside a sync report.

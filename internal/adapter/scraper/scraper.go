@@ -44,6 +44,19 @@ func (s *CityAPISource) Name() string {
 	return "cityapi_free"
 }
 
+// Describe implements service.SourceDescriber.
+func (s *CityAPISource) Describe() model.SourceInfo {
+	return model.SourceInfo{
+		Name:           s.Name(),
+		Kind:           "public-api",
+		Description:    "Страны и столицы из открытого CityAPI (без ключа, бесплатный тариф: одна страница до 100 стран).",
+		URL:            "https://api.cityapi.org/v1/countries",
+		RequiresAPIKey: false,
+		Destinations:   true,
+		Tours:          true,
+	}
+}
+
 func (s *CityAPISource) doGet(ctx context.Context, url string) ([]byte, error) {
 	const attempts = 3
 	var lastErr error

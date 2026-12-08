@@ -34,24 +34,26 @@
 
 ## О проекте
 
-**GoTravel** — backend-прослойка между клиентами и несколькими travel MSP-серверами. Сервис забирает направления, туры, ваучеры и билеты из разных источников, нормализует и объединяет данные, хранит их в PostgreSQL и отдаёт клиенту через единый REST API, WebSocket и push-уведомления.
+**GoTravel** — backend-прослойка между клиентами и несколькими travel-источниками: публичными REST API и MSP-агрегаторами. Сервис забирает направления, туры, ваучеры и билеты, нормализует и объединяет данные, хранит их в PostgreSQL и отдаёт клиенту через единый REST API, WebSocket и push-уведомления.
 
-Клиенту не нужно знать про десятки MSP: он работает с одним API.
+Клиенту не нужно знать про десятки MSP и API: он работает с одним интерфейсом. **Все источники работают без API-ключей** — проект можно поднять и показать без регистраций и платных тарифов.
 
 ```mermaid
 flowchart LR
-    subgraph S["Источники"]
-        A1["mock_msp_server"]
-        A2["msp2_server"]
-        A3["cityapi_free parser"]
-        A4["flight_msp_server"]
-        A5["rail_msp_server"]
+    subgraph S["Источники (все без API-ключей)"]
+        A1["cityapi_free · public API"]
+        A2["countriesnow · public API"]
+        A3["worldbank · public API"]
+        A4["mock / msp2 · MSP"]
+        A5["flight / rail / bus · MSP"]
+        A6["hotel / cruise / excursion · MSP"]
     end
     A1 --> SYNC["SyncService"]
     A2 --> SYNC
     A3 --> SYNC
     A4 --> SYNC
     A5 --> SYNC
+    A6 --> SYNC
     SYNC --> DB[("PostgreSQL")]
     DB --> API["REST API"]
     DB --> WS["WebSocket"]
@@ -64,7 +66,8 @@ flowchart LR
 
 ## Возможности
 
-- **MSP-агрегатор:** несколько MSP-источников + публичный парсер CityAPI.
+- **Агрегатор без ключей:** публичные CountriesNow, World Bank и CityAPI + MSP-источники (отели, круизы, экскурсии, транспорт).
+- **Метаданные источников:** `GET /api/v1/sources` показывает, что тянет каждый источник, нужен ли ключ и какие сущности он отдаёт.
 - **Направления и туры:** CRUD, поиск, топ, страны, пагинация.
 - **Билеты:** авиа, ЖД и автобусы; фильтры по городу, направлению, типу и дате.
 - **Городские пакеты:** `GET /api/v1/cities/{city}/packages` — направления, туры, ваучеры и билеты по городу.
@@ -148,16 +151,24 @@ sync:
 ```
 
 Переопределяется переменными `SYNC_ENABLED`, `SYNC_INTERVAL_MINUTES`,
-`SYNC_ON_START`, `SYNC_TIMEOUT_SECONDS`. Ручной запуск:
+`SYNC_ON_START`, `SYNC_TIMEOUT_SECONDS`. Ручной запуск (нужен admin-токен):
 
 ```bash
-curl -X POST http://localhost:8080/api/v1/sync
+curl -X POST http://localhost:8080/api/v1/admin/sync \
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
+Посмотреть, какие источники подключены и что они отдают:
+
+```bash
+curl http://localhost:8080/api/v1/sources
 ```
 
 Ответ содержит отчёт по источникам (`records`, `failed`, `sources`). Параллельный
 запуск возвращает `409`, полный отказ всех источников — `502`. Данные пишутся в
 PostgreSQL с upsert по `(source, external_id)`, поэтому повторный sync обновляет
-записи, а не дублирует их.
+записи, а не дублирует их. Подробный разбор источников — в
+[docs/SOURCES.md](docs/SOURCES.md).
 
 `/health` проверяет подключение к БД: `200` при `db: ok`, `503` при `db: down`
 (используется в healthcheck Docker).
@@ -220,7 +231,8 @@ rate_limit:
 | Документ | Описание |
 |---|---|
 | [REST API](docs/REST.md) | Все эндпоинты, авторизация, пагинация, примеры `curl` |
-| [WebSocket](docs/WEBSOCKET.md) | Геолокация, комнаты, presence, формат сообщений |
+| [WebSocket](docs/WEBSOCKET.md) | Подключение, протокол сообщений, presence, лимиты, примеры JS/Python, диагностика |
+| [Источники данных](docs/SOURCES.md) | Что тянет каждый источник, внешние URL, лимиты, маппинг в БД |
 | [Архитектура](docs/ARCHITECTURE.md) | Слои, синхронизация, билеты, push |
 | [Деплой на VPS](docs/DEPLOYMENT.md) | Ubuntu, Docker, Nginx/Caddy, TLS, backup, systemd |
 | [Swagger UI](http://localhost:8080/swagger/index.html) | Интерактивная документация локально |
@@ -255,6 +267,7 @@ JWT access token (HS256) дополняется одноразовым refresh-�
 | Туры | `/tours` |
 | Билеты | `/tickets` |
 | Городские пакеты | `/cities/{city}/packages` |
+| Источники | `/sources` |
 | Синхронизация | `/sync` |
 | Auth | `/auth` |
 | OAuth2/OIDC | `/oauth`, `/.well-known/openid-configuration` |
@@ -358,33 +371,47 @@ curl "http://localhost:8080/api/v1/tickets?type=train&page_size=20"
 curl "http://localhost:8080/api/v1/cities/Moscow/packages"
 ```
 
-## Билеты и MSP
+## Источники, билеты и MSP
 
-Источники синхронизации:
+Все источники работают **без API-ключей**. Публичные API опрашиваются по HTTP,
+MSP-агрегаторы генерируют предложения локально — поэтому каталог наполняется даже
+без интернета.
 
-| Источник | Тип | Данные |
-|---|---|---|
-| `cityapi_free` | внешний API | реальные страны и столицы из `https://api.cityapi.org/v1/countries` |
-| `mock_msp_server` | синтетика | направления, туры, билеты (flight/train/bus) |
-| `msp2_server` | синтетика | направления, туры, билеты |
-| `flight_msp_server` | синтетика | авиабилеты |
-| `rail_msp_server` | синтетика | ЖД-билеты |
+| Источник | Тип | Ключ | Данные |
+|---|---|---|---|
+| `cityapi_free` | public API | нет | страны и столицы (`api.cityapi.org`) |
+| `countriesnow` | public API | нет | страны и столицы (`countriesnow.space`) |
+| `worldbank` | public API | нет | страны, столицы, регион, доход (`api.worldbank.org`) |
+| `hotel_msp_server` | MSP | нет | гостиничные пакеты |
+| `cruise_msp_server` | MSP | нет | круизы |
+| `excursion_msp_server` | MSP | нет | экскурсионные туры |
+| `bus_msp_server` | MSP | нет | автобусные билеты |
+| `mock_msp_server` | MSP | нет | демо-направления, туры, билеты (flight/train/bus) |
+| `msp2_server` | MSP | нет | второй MSP: туры и билеты |
+| `flight_msp_server` | MSP | нет | авиабилеты |
+| `rail_msp_server` | MSP | нет | ЖД-билеты |
 
-Реальный внешний источник — только `cityapi_free`: данные тянутся по HTTP,
-парсятся и сохраняются в PostgreSQL. Бесплатный тариф CityAPI отдаёт максимум
-`?limit=100` и блокирует cursor-пагинацию (`Pagination depth limit reached`),
-поэтому за один sync загружается одна страница (до 100 стран → 100 направлений и
-100 туров). Остальные источники генерируют данные локально без HTTP и нужны для
-демонстрации агрегации нескольких MSP; `mock_msp_server` отключается через
-`mock.enabled: false` (или `MOCK_ENABLED=false`).
+Публичные адаптеры используют общий HTTP-клиент с retry, таймаутами и лимитом
+тела ответа. CountriesNow берёт компактный список столиц (а не тяжёлый
+`/countries` с миллионом городов), World Bank пропускает региональные агрегаты
+без столицы. CityAPI на бесплатном тарифе отдаёт одну страницу (`?limit=100`),
+cursor-пагинация заблокирована.
 
-Все билеты сохраняются в таблицу `tickets` с уникальностью `(source, external_id)`, поэтому повторный sync обновляет данные, а не плодит дубликаты. Клиент получает объединённый список из `/api/v1/tickets`.
+`mock_msp_server` отключается через `mock.enabled: false` (или
+`MOCK_ENABLED=false`), остальные источники включены всегда. Все билеты
+сохраняются в `tickets` с уникальностью `(source, external_id)`, поэтому повторный
+sync обновляет данные, а не плодит дубликаты. Клиент получает объединённый список
+из `/api/v1/tickets`, а список источников — из `/api/v1/sources`.
+
+Подробное описание каждого источника, внешних URL, лимитов и маппинга в БД:
+[docs/SOURCES.md](docs/SOURCES.md).
 
 Добавление нового MSP:
 
 1. Реализуйте `Name`, `FetchDestinations`, `FetchTours`.
 2. Для билетов дополнительно реализуйте `FetchTickets`.
-3. Добавьте источник в `service.NewSyncService(...)` в `cmd/server/main.go`.
+3. Для описания в `/api/v1/sources` реализуйте `Describe() model.SourceInfo`.
+4. Добавьте источник в `service.NewSyncService(...)` в `cmd/server/main.go`.
 
 ## WebSocket
 
@@ -501,7 +528,7 @@ go build -trimpath -ldflags "-s -w" -o dist/go-travel-server-windows-amd64.exe .
 
 ```text
 cmd/server/                 точка входа, Swagger UI, WebSocket, admin panel
-internal/adapter/           MSP и публичные источники
+internal/adapter/           публичные API (countriesnow, worldbank, cityapi) и MSP-агрегаторы
 internal/handler/           REST, WebSocket, push, admin
 internal/service/           бизнес-логика и синхронизация
 internal/repository/        PostgreSQL, upsert, пагинация
@@ -510,7 +537,7 @@ internal/security/          JWT, PKCE, TOTP (replay-safe), WebAuthn, device fing
 internal/middleware/        auth, RBAC/ABAC, rate limit, request ID, security headers
 configs/                    конфигурация
 api/swagger/                OpenAPI YAML
-docs/                       REST, WebSocket, архитектура, VPS
+docs/                       REST, WebSocket, источники, архитектура, VPS
 postman/                    Postman collection
 .github/workflows/          CI и Release
 ```
@@ -522,7 +549,8 @@ go build ./...
 go vet ./...
 go test ./...
 curl http://localhost:8080/health
-curl -X POST http://localhost:8080/api/v1/sync
+curl http://localhost:8080/api/v1/sources
+curl -X POST http://localhost:8080/api/v1/admin/sync -H "Authorization: Bearer $ADMIN_TOKEN"
 curl "http://localhost:8080/api/v1/tickets?page_size=5"
 ```
 

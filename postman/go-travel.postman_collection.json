@@ -10,6 +10,10 @@
       "value": "http://localhost:8080"
     },
     {
+      "key": "wsUrl",
+      "value": "ws://localhost:8080"
+    },
+    {
       "key": "token",
       "value": ""
     },
@@ -324,6 +328,19 @@
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/api/v1/sync/jobs"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sources",
+      "item": [
+        {
+          "name": "List",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/sources",
+            "description": "Returns every configured catalog source with kind (public-api/msp), data URL, whether an API key is required and which entities it produces (destinations/tours/tickets)."
           }
         }
       ]
@@ -2219,8 +2236,32 @@
           "name": "Connect (room global)",
           "request": {
             "method": "GET",
-            "url": "{{baseUrl}}/ws?room=global&user_id={{userId}}&name=Traveler",
-            "description": "Upgrade to WebSocket. Send {\"type\":\"location\",\"location\":{\"lat\":55.75,\"lng\":37.62,\"accuracy\":5}} to broadcast geolocation."
+            "url": "{{wsUrl}}/ws?room=global&user_id={{userId}}&name=Traveler",
+            "description": "Open a WebSocket connection. On connect the server sends a snapshot with all room members, then presence updates. Full protocol: docs/WEBSOCKET.md"
+          }
+        },
+        {
+          "name": "Send location",
+          "request": {
+            "method": "GET",
+            "url": "{{wsUrl}}/ws?room=global&user_id={{userId}}&name=Traveler",
+            "description": "Send {\"type\":\"location\",\"location\":{\"lat\":55.7558,\"lng\":37.6173,\"accuracy\":10}}. The server stores your position and broadcasts the same message to everyone in the room, including you."
+          }
+        },
+        {
+          "name": "Join another room",
+          "request": {
+            "method": "GET",
+            "url": "{{wsUrl}}/ws?room=global&user_id={{userId}}&name=Traveler",
+            "description": "Send {\"type\":\"join\",\"room\":\"room-1\"}. The server moves the connection to the new room and sends a fresh snapshot."
+          }
+        },
+        {
+          "name": "Send chat message",
+          "request": {
+            "method": "GET",
+            "url": "{{wsUrl}}/ws?room=global&user_id={{userId}}&name=Traveler",
+            "description": "Send {\"type\":\"chat\",\"message\":\"Привет!\"}. Any type other than location/join is broadcast to the room except the sender."
           }
         }
       ]

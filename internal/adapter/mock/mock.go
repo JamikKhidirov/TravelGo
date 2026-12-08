@@ -40,6 +40,19 @@ func (m *MockSource) Name() string {
 	return "mock_msp_server"
 }
 
+// Describe implements service.SourceDescriber.
+func (m *MockSource) Describe() model.SourceInfo {
+	return model.SourceInfo{
+		Name:           m.Name(),
+		Kind:           "msp",
+		Description:    "Демонстрационный MSP: направления, туры и билеты (flight/train/bus). Без ключа, генерируется локально.",
+		RequiresAPIKey: false,
+		Destinations:   true,
+		Tours:          true,
+		Tickets:        true,
+	}
+}
+
 // FetchDestinations возвращает направления из мок-MSP.
 func (m *MockSource) FetchDestinations(ctx context.Context) ([]model.Destination, error) {
 	// citiesPerCountry — пары страна → города, которые отдаёт MSP-сервер.

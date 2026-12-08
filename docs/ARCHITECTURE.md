@@ -6,20 +6,35 @@ GoTravel — backend-прослойка между клиентом и неск�
 
 ```mermaid
 flowchart LR
-    subgraph MSP["MSP / парсеры"]
-        M1["mock_msp_server"]
-        M2["msp2_server"]
-        M3["cityapi_free parser"]
-        M4["flight_msp_server"]
-        M5["rail_msp_server"]
+    subgraph PUBLIC["Публичные API (без ключей)"]
+        P1["cityapi_free\ncityapi.org"]
+        P2["countriesnow\ncountries + capitals"]
+        P3["worldbank\ncapitals + region"]
     end
 
-    SYNC["SyncService\nfetch + merge"] --> DB[("PostgreSQL")]
+    subgraph MSP["MSP-агрегаторы (без ключей)"]
+        M1["mock_msp_server\nтуры + билеты"]
+        M2["msp2_server\nтуры + билеты"]
+        M4["flight_msp_server\nавиабилеты"]
+        M5["rail_msp_server\nЖД-билеты"]
+        M6["hotel_msp_server\nотели"]
+        M7["cruise_msp_server\nкруизы"]
+        M8["excursion_msp_server\nэкскурсии"]
+        M9["bus_msp_server\nавтобусы"]
+    end
+
+    SYNC["SyncService\nfetch + upsert + report"] --> DB[("PostgreSQL")]
+    P1 --> SYNC
+    P2 --> SYNC
+    P3 --> SYNC
     M1 --> SYNC
     M2 --> SYNC
-    M3 --> SYNC
     M4 --> SYNC
     M5 --> SYNC
+    M6 --> SYNC
+    M7 --> SYNC
+    M8 --> SYNC
+    M9 --> SYNC
 
     DB --> API["REST API /api/v1"]
     DB --> WS["WebSocket /ws"]
@@ -52,22 +67,41 @@ flowchart TB
 
 ## Синхронизация
 
-1. `POST /api/v1/sync` запускает обход всех источников.
-2. Для каждого источника создаётся запись в `sync_jobs`.
-3. Загружаются destinations, tours и tickets (если источник поддерживает).
-4. Данные сохраняются через upsert, поэтому повторная синхронизация не создаёт дубликаты.
-5. Туры привязываются к направлениям, билеты доступны для фильтрации по городу, типу и дате.
-6. Клиент получает уже объединённые данные из одного API.
+1. `POST /api/v1/sync` запускает обход всех источников; фоновая синхронизация делает то же
+   по расписанию (`sync.*`).
+2. Для каждого источника создаётся запись в `sync_jobs` со статусом `running`.
+3. Загружаются destinations, tours и tickets (если источник реализует `TicketSource`).
+4. Публичные адаптеры ходят по HTTP через общий клиент `internal/adapter/httpx`
+   (retry, таймауты, User-Agent, лимит размера тела).
+5. Данные сохраняются через upsert по `(source, external_id)`, поэтому повторная
+   синхронизация обновляет записи, а не создаёт дубликаты.
+6. Туры привязываются к направлениям того же источника, билеты доступны для фильтрации
+   по городу, типу и дате.
+7. Ручной и фоновый запуск разделяют один мьютекс: параллельный вызов получает `409`.
+8. Ответ `/sync` содержит отчёт по источникам (`records`, `failed`, `sources[]`),
+   клиент получает уже объединённые данные из одного API.
+9. `GET /api/v1/sources` отдаёт метаданные источников: тип, URL, нужен ли ключ,
+   какие сущности он производит.
 
 ## Источники
 
-| Источник | Назначение |
-|---|---|
-| `mock_msp_server` | демо-направления, туры, билеты |
-| `msp2_server` | второй MSP: туры и билеты |
-| `cityapi_free` | публичный парсер стран/столиц |
-| `flight_msp_server` | авиабилеты |
-| `rail_msp_server` | ЖД-билеты |
+| Источник | Тип | Ключ | Что тянет |
+|---|---|---|---|
+| `cityapi_free` | public-api | не нужен | страны и столицы из `api.cityapi.org` |
+| `countriesnow` | public-api | не нужен | страны и столицы из `countriesnow.space` |
+| `worldbank` | public-api | не нужен | страны, столицы, регион, доход из `api.worldbank.org` |
+| `mock_msp_server` | msp | не нужен | демо-направления, туры, билеты (flight/train/bus) |
+| `msp2_server` | msp | не нужен | второй MSP: туры и билеты |
+| `flight_msp_server` | msp | не нужен | авиабилеты |
+| `rail_msp_server` | msp | не нужен | ЖД-билеты |
+| `hotel_msp_server` | msp | не нужен | гостиничные пакеты |
+| `cruise_msp_server` | msp | не нужен | круизные туры |
+| `excursion_msp_server` | msp | не нужен | экскурсионные туры |
+| `bus_msp_server` | msp | не нужен | автобусные билеты |
+
+Подробное описание каждого источника, лимиты и маппинг в БД — в
+[docs/SOURCES.md](SOURCES.md). Реальные публичные API не используют ключи; MSP-агрегаторы
+генерируют предложения локально, чтобы демо работало без интернета.
 
 Новый источник подключается реализацией интерфейса:
 
@@ -80,6 +114,11 @@ type Source interface {
 
 type TicketSource interface {
     FetchTickets(context.Context) ([]model.Ticket, error)
+}
+
+// Необязательно: метаданные для GET /api/v1/sources.
+type SourceDescriber interface {
+    Describe() model.SourceInfo
 }
 ```
 

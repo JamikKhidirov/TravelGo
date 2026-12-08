@@ -25,6 +25,7 @@ func TestSwaggerSpecIsValidYAML(t *testing.T) {
 		t.Fatal("missing paths section")
 	}
 	for _, p := range []string{
+		"/api/v1/sources",
 		"/api/v1/auth/login-history",
 		"/api/v1/auth/security/summary",
 		"/api/v1/auth/devices",

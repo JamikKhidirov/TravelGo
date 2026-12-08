@@ -28,6 +28,17 @@ func NewRailSource() *RailSource {
 
 func (s *FlightSource) Name() string { return "flight_msp_server" }
 
+// Describe implements service.SourceDescriber.
+func (s *FlightSource) Describe() model.SourceInfo {
+	return model.SourceInfo{
+		Name:           s.Name(),
+		Kind:           "msp",
+		Description:    "Синтетический MSP авиабилетов: рейсы, перевозчики, классы и цены. Без ключа.",
+		RequiresAPIKey: false,
+		Tickets:        true,
+	}
+}
+
 func (s *FlightSource) FetchDestinations(ctx context.Context) ([]model.Destination, error) {
 	return []model.Destination{}, nil
 }
@@ -79,6 +90,17 @@ func (s *FlightSource) FetchTickets(ctx context.Context) ([]model.Ticket, error)
 }
 
 func (s *RailSource) Name() string { return "rail_msp_server" }
+
+// Describe implements service.SourceDescriber.
+func (s *RailSource) Describe() model.SourceInfo {
+	return model.SourceInfo{
+		Name:           s.Name(),
+		Kind:           "msp",
+		Description:    "Синтетический MSP железнодорожных билетов: маршруты, поезда и классы. Без ключа.",
+		RequiresAPIKey: false,
+		Tickets:        true,
+	}
+}
 
 func (s *RailSource) FetchDestinations(ctx context.Context) ([]model.Destination, error) {
 	return []model.Destination{}, nil

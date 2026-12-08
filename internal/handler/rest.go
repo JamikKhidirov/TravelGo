@@ -53,6 +53,7 @@ func (h *TravelHandler) RegisterRoutes(r *gin.Engine, mw *middleware.AuthMiddlew
 		api.PUT("/tours/:id", adminOrGuide, h.updateTour)
 		api.DELETE("/tours/:id", adminOrGuide, h.deleteTour)
 		api.GET("/events", h.listEvents)
+		api.GET("/sources", h.listSources)
 		api.POST("/sync", admin, h.sync)
 		api.GET("/sync/jobs", admin, h.listSyncJobs)
 	}
@@ -231,6 +232,19 @@ func (h *TravelHandler) listEvents(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, model.Response{Success: true, Data: events})
+}
+
+func (h *TravelHandler) listSources(c *gin.Context) {
+	if h.syncSvc == nil {
+		c.JSON(http.StatusNotImplemented, model.Response{Success: false, Error: "sync not configured"})
+		return
+	}
+	sources := h.syncSvc.Sources()
+	c.JSON(http.StatusOK, model.Response{
+		Success: true,
+		Data:    sources,
+		Meta:    gin.H{"count": len(sources)},
+	})
 }
 
 func (h *TravelHandler) sync(c *gin.Context) {

@@ -22,6 +22,19 @@ func (s *MSP2Source) Name() string {
 	return "msp2_server"
 }
 
+// Describe implements service.SourceDescriber.
+func (s *MSP2Source) Describe() model.SourceInfo {
+	return model.SourceInfo{
+		Name:           s.Name(),
+		Kind:           "msp",
+		Description:    "Демонстрационный MSP №2: направления, туры и билеты. Без ключа, генерируется локально.",
+		RequiresAPIKey: false,
+		Destinations:   true,
+		Tours:          true,
+		Tickets:        true,
+	}
+}
+
 func (s *MSP2Source) FetchDestinations(ctx context.Context) ([]model.Destination, error) {
 	countries := []struct {
 		Country string

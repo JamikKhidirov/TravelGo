@@ -22,6 +22,19 @@ type Destination struct {
 	ExternalID  string    `json:"external_id" db:"external_id"`
 }
 
+// SourceInfo describes a configured catalog source. It is returned by
+// GET /api/v1/sources so clients and operators can see what feeds the catalog.
+type SourceInfo struct {
+	Name           string `json:"name"`
+	Kind           string `json:"kind"` // public-api | msp
+	Description    string `json:"description"`
+	URL            string `json:"url,omitempty"`
+	RequiresAPIKey bool   `json:"requires_api_key"`
+	Destinations   bool   `json:"destinations"`
+	Tours          bool   `json:"tours"`
+	Tickets        bool   `json:"tickets"`
+}
+
 type Tour struct {
 	ID            uuid.UUID `json:"id" db:"id"`
 	DestinationID uuid.UUID `json:"destination_id" db:"destination_id" validate:"required"`

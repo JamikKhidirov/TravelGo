@@ -14,10 +14,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jmoiron/sqlx"
 	_ "github.com/lib/pq"
+	"go-travel/internal/adapter/aggregator"
+	"go-travel/internal/adapter/countriesnow"
 	"go-travel/internal/adapter/mock"
 	"go-travel/internal/adapter/msp2"
 	scraper "go-travel/internal/adapter/scraper"
 	"go-travel/internal/adapter/transport"
+	"go-travel/internal/adapter/worldbank"
 	"go-travel/internal/broker"
 	"go-travel/internal/cache"
 	"go-travel/internal/config"
@@ -120,10 +123,22 @@ func main() {
 	mockSrc := mock.NewMockSource(cfg.Mock.BaseURL)
 	msp2Src := msp2.NewMSP2Source()
 	scraperSrc := scraper.NewCityAPISource()
+	countriesNowSrc := countriesnow.NewSource()
+	worldBankSrc := worldbank.NewSource()
 	flightSrc := transport.NewFlightSource()
 	railSrc := transport.NewRailSource()
+	hotelSrc := aggregator.NewHotelSource()
+	cruiseSrc := aggregator.NewCruiseSource()
+	excursionSrc := aggregator.NewExcursionSource()
+	busSrc := aggregator.NewBusSource()
 
-	sources := []service.Source{msp2Src, scraperSrc, flightSrc, railSrc}
+	// Real public APIs need no key; synthetic MSP aggregators generate offers
+	// locally so the whole catalog works offline as well.
+	sources := []service.Source{
+		scraperSrc, countriesNowSrc, worldBankSrc,
+		msp2Src, flightSrc, railSrc,
+		hotelSrc, cruiseSrc, excursionSrc, busSrc,
+	}
 	if cfg.Mock.Enabled {
 		sources = append(sources, mockSrc)
 	}

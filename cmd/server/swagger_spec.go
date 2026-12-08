@@ -3,11 +3,24 @@ package main
 const swaggerSpec = `openapi: 3.0.3
 info:
   title: GoTravel API
-  description: Travel service in Go. Aggregates destinations and tours from multiple MSP servers, stores data in PostgreSQL, caches in Redis, streams realtime geolocation over WebSocket and exposes REST endpoints. Version 1.5 adds full authentication tracking (devices, IP history, login history, audit events, admin security tooling).
+  description: |
+    Travel service in Go. Aggregates destinations, tours and tickets from
+    several sources, stores data in PostgreSQL, caches in Redis, streams
+    realtime geolocation over WebSocket and exposes REST endpoints.
+
+    Public API sources require no keys (CityAPI, CountriesNow, World Bank).
+    Additional MSP aggregators (hotels, cruises, excursions, bus/flight/rail
+    tickets) generate offers locally, so the demo works offline too.
+
+    WebSocket: connect to /ws?room=global&user_id=<uuid>&name=<name>. See
+    docs/WEBSOCKET.md for the full message protocol. Catalog sources and their
+    capabilities are available at GET /api/v1/sources.
   version: 1.6.0
 servers:
   - url: http://localhost:8080
     description: Local Docker
+  - url: http://192.168.31.15:8080
+    description: LAN (same Wi-Fi network, replace with your host IP)
   - url: http://travel-app:8080
     description: Docker network
 tags:
@@ -15,6 +28,7 @@ tags:
   - name: destinations
   - name: tours
   - name: events
+  - name: sources
   - name: sync
   - name: auth
   - name: sessions
@@ -737,12 +751,24 @@ paths:
         - { name: limit, in: query, schema: { type: integer, default: 50 } }
       responses:
         '200': { description: OK }
+  /api/v1/sources:
+    get:
+      tags: [sources]
+      summary: List configured catalog sources
+      description: Returns every source with kind (public-api/msp), data URL, whether it needs a key, and which entities it produces.
+      security: []
+      responses:
+        '200': { description: Source list }
+        '501': { description: Sync is not configured }
   /api/v1/sync:
     post:
       tags: [sync]
       summary: Sync all MSP and public sources
+      description: Fetches every configured source, upserts records into PostgreSQL and returns a per-source report.
       responses:
-        '200': { description: Sync completed }
+        '200': { description: Sync completed, report in data }
+        '409': { description: Another sync run is already in progress }
+        '502': { description: All sources failed, zero records written }
   /api/v1/sync/jobs:
     get:
       tags: [sync]
