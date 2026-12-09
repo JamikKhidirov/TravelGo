@@ -65,6 +65,54 @@ const swaggerUI = `<!DOCTYPE html>
 </body>
 </html>`
 
+// landingPage is a tiny offline-friendly index shown at "/".
+const landingPage = `<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GoTravel API</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; padding: 24px 16px;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: linear-gradient(135deg, #0f2027, #203a43 55%, #2c5364);
+      color: #f5f7fa;
+    }
+    main { max-width: 560px; margin: 0 auto; }
+    h1 { margin: 0 0 8px; font-size: 2rem; }
+    p { color: #c9d6df; line-height: 1.5; }
+    .grid { display: grid; gap: 12px; margin-top: 20px; }
+    a.card {
+      display: block; padding: 16px 18px; border-radius: 14px;
+      background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14);
+      color: #fff; text-decoration: none;
+    }
+    a.card:active { background: rgba(255,255,255,.16); }
+    a.card strong { display: block; font-size: 1.05rem; margin-bottom: 4px; }
+    a.card span { color: #aebfca; font-size: .9rem; }
+    .note { margin-top: 24px; font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>GoTravel API</h1>
+    <p>Сервис запущен. Откройте нужный раздел:</p>
+    <div class="grid">
+      <a class="card" href="/swagger/index.html"><strong>Swagger UI</strong><span>Все REST-эндпоинты и примеры запросов</span></a>
+      <a class="card" href="/health"><strong>Health</strong><span>Статус сервиса и подключения к БД</span></a>
+      <a class="card" href="/api/v1/sources"><strong>Источники</strong><span>Что подключено и какие данные отдаёт</span></a>
+      <a class="card" href="/api/v1/destinations?page_size=10"><strong>Направления</strong><span>Первые 10 направлений из каталога</span></a>
+      <a class="card" href="/api/v1/tickets?page_size=10"><strong>Билеты</strong><span>Авиа, ЖД и автобусные билеты</span></a>
+      <a class="card" href="/admin"><strong>Админ-панель</strong><span>Статистика, безопасность и push</span></a>
+    </div>
+    <p class="note">С телефона откройте этот же адрес, заменив <code>localhost</code> на IP компьютера в той же Wi-Fi сети.</p>
+  </main>
+</body>
+</html>`
+
 func main() {
 	configPath := os.Getenv("CONFIG_PATH")
 	if configPath == "" {
@@ -203,6 +251,10 @@ func main() {
 		middleware.AdaptiveRateLimit(globalLimiter, authLimiter),
 		authMW.Optional(),
 	)
+
+	r.GET("/", func(c *gin.Context) {
+		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(landingPage))
+	})
 
 	// Swagger UI — отдаём YAML спецификацию напрямую
 	r.GET("/swagger/index.html", func(c *gin.Context) {

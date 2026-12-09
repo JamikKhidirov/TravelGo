@@ -107,24 +107,86 @@ docker compose up -d --build
 | Health | http://localhost:8080/health |
 | WebSocket | ws://localhost:8080/ws?room=global |
 
-### Доступ из локальной сети (Wi-Fi)
+### Доступ с телефона по Wi-Fi
 
-Сервер слушает все интерфейсы (`0.0.0.0:8080`), поэтому клиенты в той же
-Wi-Fi-сети могут обращаться к нему по IP машины, а не только по `localhost`:
+API уже слушает все интерфейсы (`0.0.0.0:8080`), поэтому телефон в той же
+Wi-Fi-сети может открыть его по IP компьютера.
 
-```bash
-# узнать IP (Windows)
-ipconfig | findstr IPv4
+1. Подключите телефон и компьютер к **одной и той же Wi-Fi-сети**.
+2. Запустите стек: `docker compose up -d`.
+3. Один раз запустите скрипт от имени администратора — он создаст правило
+   брандмауэра и покажет актуальный адрес:
 
-# проверить с телефона/другого ПК
-http://192.168.31.15:8080/health
-http://192.168.31.15:8080/api/v1/destinations
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\enable-lan.ps1
 ```
 
-При старте сервер пишет в лог строку `LAN API: http://<ip>:8080`. Если с другого
-устройства не открывается — разрешите входящие соединения на порт 8080 в
-брандмауэре Windows (для Docker Desktop правило обычно создаётся автоматически,
-но профиль сети должен быть Private/Domain).
+Скрипт выведет что-то вроде:
+
+```text
+LAN address     : 192.168.31.15
+Listener        : 0.0.0.0:8080
+Health check    : HTTP 200
+
+Open on your phone (same Wi-Fi):
+  API      http://192.168.31.15:8080
+  Swagger  http://192.168.31.15:8080/swagger/index.html
+  WebSocket ws://192.168.31.15:8080/ws?room=global&name=Phone
+```
+
+Откройте на телефоне:
+
+| Что | Адрес |
+|---|---|
+| API | `http://192.168.31.15:8080` |
+| Swagger UI | `http://192.168.31.15:8080/swagger/index.html` |
+| Health | `http://192.168.31.15:8080/health` |
+| WebSocket | `ws://192.168.31.15:8080/ws?room=global&name=Phone` |
+
+IP может отличаться — скрипт всегда печатает текущий. В Docker наружу
+опубликован только API (`0.0.0.0:8080`); PostgreSQL и Redis привязаны к
+`127.0.0.1`, чтобы их нельзя было открыть из Wi-Fi.
+
+Если телефон всё равно не подключается:
+
+- проверьте, что он не в мобильном интернете и не через VPN;
+- разрешите входящие для `GoTravel API (TCP 8080)` в брандмауэре Windows;
+- в роутере не должен быть включён «AP/client isolation»;
+- профиль Wi-Fi на компьютере можно переключить на **Private**:
+  `Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Private`.
+
+#### Автозапуск при входе в Windows
+
+Чтобы стек поднимался сам после перезагрузки/входа в систему, один раз
+запустите от имени администратора:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\install-autostart.ps1
+```
+
+Создаётся задача планировщика **GoTravel Stack**. При входе пользователя она:
+
+1. запускает Docker Desktop, если он закрыт;
+2. ждёт готовности Docker engine;
+3. выполняет `docker compose up -d`;
+4. ждёт `200` от `/health`;
+5. создаёт/обновляет правило брандмауэра и печатает адрес для телефона.
+
+Проверить задачу и лог:
+
+```powershell
+Start-ScheduledTask -TaskName "GoTravel Stack"
+Get-Content "$env:LOCALAPPDATA\GoTravel\startup.log" -Tail 30
+```
+
+Удалить автозапуск:
+
+```powershell
+Unregister-ScheduledTask -TaskName "GoTravel Stack" -Confirm:$false
+```
+
+У `postgres`, `redis` и `app` стоит `restart: unless-stopped`, поэтому после
+перезапуска Docker Desktop контейнеры поднимаются сами.
 
 CORS настраивается в `configs/config.yaml` (или `SERVER_ORIGIN`):
 
@@ -539,6 +601,7 @@ configs/                    конфигурация
 api/swagger/                OpenAPI YAML
 docs/                       REST, WebSocket, источники, архитектура, VPS
 postman/                    Postman collection
+scripts/                    Wi-Fi доступ и автозапуск (enable-lan, start-stack, install-autostart)
 .github/workflows/          CI и Release
 ```
 
