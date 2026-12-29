@@ -1,6 +1,8 @@
 app:
   name: go-travel
   env: development
+  # 0.0.0.0 - слушать все интерфейсы, чтобы API был доступен по LAN/Wi-Fi.
+  host: 0.0.0.0
   port: 8080
   read_timeout: 10s
   write_timeout: 10s

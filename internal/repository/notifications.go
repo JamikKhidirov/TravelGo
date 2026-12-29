@@ -38,36 +38,104 @@ func (r *TravelRepository) CreateTicket(ctx context.Context, t *model.Ticket) er
 	return row.Scan(&t.ID, &t.CreatedAt, &t.UpdatedAt)
 }
 
+// GetTickets keeps the original signature and default ordering (departure_at
+// ASC). New filters live in GetTicketsFiltered.
 func (r *TravelRepository) GetTickets(ctx context.Context, typ, origin, destination string, from *time.Time, p *model.Pagination) ([]model.Ticket, int, error) {
+	return r.GetTicketsFiltered(ctx, model.TicketFilter{
+		Type:        typ,
+		Origin:      origin,
+		Destination: destination,
+		From:        from,
+	}, p)
+}
+
+// ticketOrder maps the public sort key to a safe ORDER BY clause.
+func ticketOrder(sort string) string {
+	switch strings.ToLower(strings.TrimSpace(sort)) {
+	case "price_asc":
+		return "price ASC, departure_at ASC"
+	case "price_desc":
+		return "price DESC, departure_at ASC"
+	case "departure_desc":
+		return "departure_at DESC"
+	case "duration_asc":
+		return "(arrival_at - departure_at) ASC, departure_at ASC"
+	case "duration_desc":
+		return "(arrival_at - departure_at) DESC, departure_at ASC"
+	default:
+		return "departure_at ASC"
+	}
+}
+
+// GetTicketsFiltered lists tickets with any combination of optional filters.
+func (r *TravelRepository) GetTicketsFiltered(ctx context.Context, f model.TicketFilter, p *model.Pagination) ([]model.Ticket, int, error) {
 	where := []string{"1=1"}
 	args := []interface{}{}
 	idx := 1
-	if typ != "" {
-		where = append(where, fmt.Sprintf("type = $%d", idx))
-		args = append(args, typ)
+	next := func() int {
+		i := idx
 		idx++
+		return i
 	}
-	if origin != "" {
-		where = append(where, fmt.Sprintf("LOWER(origin_city) LIKE $%d", idx))
-		args = append(args, "%"+strings.ToLower(origin)+"%")
-		idx++
+	if f.Type != "" {
+		where = append(where, fmt.Sprintf("type = $%d", next()))
+		args = append(args, f.Type)
 	}
-	if destination != "" {
-		where = append(where, fmt.Sprintf("LOWER(destination_city) LIKE $%d", idx))
-		args = append(args, "%"+strings.ToLower(destination)+"%")
-		idx++
+	if f.Origin != "" {
+		where = append(where, fmt.Sprintf("LOWER(origin_city) LIKE $%d", next()))
+		args = append(args, "%"+strings.ToLower(f.Origin)+"%")
 	}
-	if from != nil {
-		where = append(where, fmt.Sprintf("departure_at >= $%d", idx))
-		args = append(args, *from)
-		idx++
+	if f.Destination != "" {
+		where = append(where, fmt.Sprintf("LOWER(destination_city) LIKE $%d", next()))
+		args = append(args, "%"+strings.ToLower(f.Destination)+"%")
+	}
+	if f.From != nil {
+		where = append(where, fmt.Sprintf("departure_at >= $%d", next()))
+		args = append(args, *f.From)
+	}
+	if f.Source != "" {
+		where = append(where, fmt.Sprintf("LOWER(source) = LOWER($%d)", next()))
+		args = append(args, f.Source)
+	}
+	if f.Currency != "" {
+		where = append(where, fmt.Sprintf("UPPER(currency) = UPPER($%d)", next()))
+		args = append(args, f.Currency)
+	}
+	if f.Country != "" {
+		i := next()
+		where = append(where, fmt.Sprintf("(LOWER(origin_country) = LOWER($%d) OR LOWER(destination_country) = LOWER($%d))", i, i))
+		args = append(args, f.Country)
+	}
+	if f.OriginCountry != "" {
+		where = append(where, fmt.Sprintf("LOWER(origin_country) = LOWER($%d)", next()))
+		args = append(args, f.OriginCountry)
+	}
+	if f.DestinationCountry != "" {
+		where = append(where, fmt.Sprintf("LOWER(destination_country) = LOWER($%d)", next()))
+		args = append(args, f.DestinationCountry)
+	}
+	if f.Carrier != "" {
+		where = append(where, fmt.Sprintf("LOWER(carrier) LIKE $%d", next()))
+		args = append(args, "%"+strings.ToLower(f.Carrier)+"%")
+	}
+	if f.Class != "" {
+		where = append(where, fmt.Sprintf("LOWER(class) = LOWER($%d)", next()))
+		args = append(args, f.Class)
+	}
+	if f.RussianOnly {
+		where = append(where, "(LOWER(origin_country) IN ('россия','russia') OR LOWER(destination_country) IN ('россия','russia'))")
+	}
+	if f.Query != "" {
+		i := next()
+		where = append(where, fmt.Sprintf("(LOWER(origin_city) LIKE $%d OR LOWER(destination_city) LIKE $%d OR LOWER(carrier) LIKE $%d OR LOWER(number) LIKE $%d OR LOWER(origin_country) LIKE $%d OR LOWER(destination_country) LIKE $%d)", i, i, i, i, i, i))
+		args = append(args, "%"+strings.ToLower(f.Query)+"%")
 	}
 	clause := strings.Join(where, " AND ")
 	var total int
 	if err := r.db.GetContext(ctx, &total, r.db.Rebind("SELECT COUNT(*) FROM tickets WHERE "+clause), args...); err != nil {
 		return nil, 0, err
 	}
-	query := fmt.Sprintf(`SELECT * FROM tickets WHERE %s ORDER BY departure_at ASC LIMIT $%d OFFSET $%d`, clause, idx, idx+1)
+	query := fmt.Sprintf(`SELECT * FROM tickets WHERE %s ORDER BY %s LIMIT $%d OFFSET $%d`, clause, ticketOrder(f.Sort), idx, idx+1)
 	args = append(args, p.Limit(), p.Offset())
 	var tickets []model.Ticket
 	if err := r.db.SelectContext(ctx, &tickets, r.db.Rebind(query), args...); err != nil {
@@ -76,32 +144,22 @@ func (r *TravelRepository) GetTickets(ctx context.Context, typ, origin, destinat
 	return tickets, total, nil
 }
 
+// SearchTickets keeps the original price-first ordering.
 func (r *TravelRepository) SearchTickets(ctx context.Context, q, typ string, p *model.Pagination) ([]model.Ticket, int, error) {
-	where := []string{"1=1"}
-	args := []interface{}{}
-	idx := 1
-	if q != "" {
-		where = append(where, fmt.Sprintf("(LOWER(origin_city) LIKE $%d OR LOWER(destination_city) LIKE $%d OR LOWER(carrier) LIKE $%d)", idx, idx, idx))
-		args = append(args, "%"+strings.ToLower(q)+"%")
-		idx++
+	return r.GetTicketsFiltered(ctx, model.TicketFilter{
+		Query: q,
+		Type:  typ,
+		Sort:  "price_asc",
+	}, p)
+}
+
+// SearchTicketsFiltered searches by q/type combined with any other filter.
+// With an empty Sort it keeps the historical price-first ordering of SearchTickets.
+func (r *TravelRepository) SearchTicketsFiltered(ctx context.Context, f model.TicketFilter, p *model.Pagination) ([]model.Ticket, int, error) {
+	if strings.TrimSpace(f.Sort) == "" {
+		f.Sort = "price_asc"
 	}
-	if typ != "" {
-		where = append(where, fmt.Sprintf("type = $%d", idx))
-		args = append(args, typ)
-		idx++
-	}
-	clause := strings.Join(where, " AND ")
-	var total int
-	if err := r.db.GetContext(ctx, &total, r.db.Rebind("SELECT COUNT(*) FROM tickets WHERE "+clause), args...); err != nil {
-		return nil, 0, err
-	}
-	query := fmt.Sprintf(`SELECT * FROM tickets WHERE %s ORDER BY price ASC, departure_at ASC LIMIT $%d OFFSET $%d`, clause, idx, idx+1)
-	args = append(args, p.Limit(), p.Offset())
-	var tickets []model.Ticket
-	if err := r.db.SelectContext(ctx, &tickets, r.db.Rebind(query), args...); err != nil {
-		return nil, 0, err
-	}
-	return tickets, total, nil
+	return r.GetTicketsFiltered(ctx, f, p)
 }
 
 func (r *TravelRepository) GetTicket(ctx context.Context, id uuid.UUID) (*model.Ticket, error) {

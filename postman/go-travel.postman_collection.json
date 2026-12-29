@@ -2025,6 +2025,153 @@
           }
         },
         {
+          "name": "Russian Tickets (all)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets/russian?page=1&page_size=20"
+          }
+        },
+        {
+          "name": "Russian Rail (RZD)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=ru_rail_msp_server&currency=RUB&page_size=20"
+          }
+        },
+        {
+          "name": "Russian Air",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=ru_air_msp_server&type=flight&page_size=20"
+          }
+        },
+        {
+          "name": "Russian Bus",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=ru_bus_msp_server&type=bus&page_size=20"
+          }
+        },
+        {
+          "name": "Charter Flights (RUB)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=charter_air_msp_server&currency=RUB&page_size=20"
+          }
+        },
+        {
+          "name": "Low-cost Flights",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=lowcost_air_msp_server&page_size=20"
+          }
+        },
+        {
+          "name": "Premium Flights",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=premium_air_msp_server&class=business&page_size=20"
+          }
+        },
+        {
+          "name": "CIS Rail",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=cis_rail_msp_server&page_size=20"
+          }
+        },
+        {
+          "name": "International Rail",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=intl_rail_msp_server&page_size=20"
+          }
+        },
+        {
+          "name": "International Bus",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=intl_bus_msp_server&page_size=20"
+          }
+        },
+        {
+          "name": "Filter by Country (Russia)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?country=Россия&sort=price_asc&page_size=20"
+          }
+        },
+        {
+          "name": "Filter by Route and Carrier",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?origin=Москва&destination=Санкт-Петербург&carrier=РЖД&page_size=20"
+          }
+        },
+        {
+          "name": "Russian Rail (localized EN)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets/russian?source=ru_rail_msp_server&lang=en&page_size=10"
+          }
+        },
+        {
+          "name": "Russian Tickets (localized RU)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets/russian?lang=ru&page_size=10"
+          }
+        },
+        {
+          "name": "Sort by Duration",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=ru_rail_msp_server&sort=duration_asc&page_size=20"
+          }
+        },
+        {
+          "name": "Siberia Rail",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=ru_rail_siberia_msp_server&page_size=20"
+          }
+        },
+        {
+          "name": "Far East Air",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=ru_air_far_east_msp_server&page_size=20"
+          }
+        },
+        {
+          "name": "Caucasus Bus",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=ru_bus_caucasus_msp_server&page_size=20"
+          }
+        },
+        {
+          "name": "Premium Rail (Sapsan)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=ru_rail_premium_msp_server&carrier=Сапсан&page_size=20"
+          }
+        },
+        {
+          "name": "Search Russian Tickets",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets/search?q=Иркутск&country=Россия&page_size=20"
+          }
+        },
+        {
+          "name": "Winter Resorts Tours",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tours/search?q=Шерегеш&page_size=20"
+          }
+        },
+        {
           "name": "City Packages",
           "request": {
             "method": "GET",
@@ -2032,10 +2179,60 @@
           }
         },
         {
+          "name": "City Packages (localized EN)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/cities/Moscow/packages?lang=en"
+          }
+        },
+        {
           "name": "Get",
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}"
+          }
+        },
+        {
+          "name": "Get (localized EN)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}?lang=en"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Translate",
+      "item": [
+        {
+          "name": "Translate term RU -> EN",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/translate?text=Москва&to=en"
+          }
+        },
+        {
+          "name": "Translate term EN -> RU",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/translate?text=Russian%20Railways&to=ru&kind=carrier"
+          }
+        },
+        {
+          "name": "Translate bulk",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/translate",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"texts\":[\"Москва\",\"Санкт-Петербург\",\"РЖД\",\"купе\"],\"to\":\"en\"}"
+            }
           }
         }
       ]

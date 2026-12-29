@@ -25,6 +25,7 @@ type Config struct {
 type AppConfig struct {
 	Name         string `yaml:"name"`
 	Env          string `yaml:"env"`
+	Host         string `yaml:"host"`
 	Port         int    `yaml:"port"`
 	ReadTimeout  string `yaml:"read_timeout"`
 	WriteTimeout string `yaml:"write_timeout"`
@@ -165,6 +166,9 @@ func (c *Config) applyEnvOverrides() {
 	if v := os.Getenv("APP_ENV"); v != "" {
 		c.App.Env = v
 	}
+	if v := os.Getenv("APP_HOST"); v != "" {
+		c.App.Host = v
+	}
 	if v := os.Getenv("APP_PORT"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			c.App.Port = n
@@ -274,6 +278,9 @@ func (c *Config) applyEnvOverrides() {
 func (c *Config) validate() error {
 	if c.DB.Host == "" || c.DB.User == "" || c.DB.Name == "" {
 		return fmt.Errorf("db config incomplete")
+	}
+	if c.App.Host == "" {
+		c.App.Host = "0.0.0.0"
 	}
 	if c.App.Port == 0 {
 		c.App.Port = 8080

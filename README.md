@@ -425,13 +425,23 @@ curl -X POST http://localhost:8080/api/v1/oauth/token \
 
 Подробные примеры — в [docs/REST.md](docs/REST.md).
 
-Пример билетов:
+Пример билетов (включая российские и перевод RU/EN):
 
 ```bash
 curl "http://localhost:8080/api/v1/tickets?type=flight&origin=Moscow&destination=Istanbul"
 curl "http://localhost:8080/api/v1/tickets?type=train&page_size=20"
-curl "http://localhost:8080/api/v1/cities/Moscow/packages"
+curl "http://localhost:8080/api/v1/tickets/russian?page_size=20"
+curl "http://localhost:8080/api/v1/tickets?source=ru_rail_msp_server&currency=RUB&sort=price_asc"
+curl "http://localhost:8080/api/v1/tickets/russian?source=ru_air_msp_server&lang=en&page_size=10"
+curl "http://localhost:8080/api/v1/translate?text=%D0%9C%D0%BE%D1%81%D0%BA%D0%B2%D0%B0&to=en"
+curl "http://localhost:8080/api/v1/cities/Moscow/packages?lang=en"
 ```
+
+Каждый билет содержит `translations: {ru: {...}, en: {...}}`; параметр
+`lang=ru|en` локализует основные поля, а без него они остаются как в БД
+(обратная совместимость). Новые фильтры `/tickets`: `source`, `currency`,
+`country`, `origin_country`, `destination_country`, `carrier`, `class`, `q`,
+`sort`. Подробнее — [docs/REST.md](docs/REST.md).
 
 ## Источники, билеты и MSP
 
@@ -452,6 +462,15 @@ MSP-агрегаторы генерируют предложения локал�
 | `msp2_server` | MSP | нет | второй MSP: туры и билеты |
 | `flight_msp_server` | MSP | нет | авиабилеты |
 | `rail_msp_server` | MSP | нет | ЖД-билеты |
+| `ru_rail_msp_server`, `ru_air_msp_server`, `ru_bus_msp_server` | MSP | нет | российские ЖД (РЖД/ФПК), авиа и автобусные билеты, RUB |
+| `charter_air_msp_server`, `lowcost_air_msp_server`, `premium_air_msp_server` | MSP | нет | чартеры из России (RUB), лоукост и премиум-рейсы (USD) |
+| `cis_rail_msp_server`, `intl_rail_msp_server`, `intl_bus_msp_server` | MSP | нет | ЖД по СНГ/Европе и международные автобусы |
+| `ru_resort_msp_server`, `ru_golden_ring_msp_server`, `ru_baikal_msp_server`, `ru_altai_msp_server`, `ru_karelia_msp_server`, `ru_caucasus_msp_server` | MSP | нет | туры и ваучеры по России, RUB |
+| Ещё 30 региональных MSP (`ru_rail_south/siberia/ural/northwest/volga/crimea/center/premium`, `ru_air_south/siberia/far_east/northwest/volga`, `ru_bus_south/siberia/center/ural/caucasus/crimea/golden_ring`, `ru_spa`, `ru_cruise_river`, `ru_winter`, `ru_siberia/far_east/ural/volga/northwest/center_tour`, `ru_cis_tour`) | MSP | нет | 584 билета по регионам России, 95 направлений и 208 туров (RUB) |
+
+Всего **56 источников** (55 без `mock_msp_server`): 45 региональных MSP-серверов
+дают 884 билета, 135 направлений и 317 туров; полный список — в
+[docs/SOURCES.md](docs/SOURCES.md).
 
 Публичные адаптеры используют общий HTTP-клиент с retry, таймаутами и лимитом
 тела ответа. CountriesNow берёт компактный список столиц (а не тяжёлый

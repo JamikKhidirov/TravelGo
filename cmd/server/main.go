@@ -18,6 +18,7 @@ import (
 	"go-travel/internal/adapter/countriesnow"
 	"go-travel/internal/adapter/mock"
 	"go-travel/internal/adapter/msp2"
+	"go-travel/internal/adapter/regional"
 	scraper "go-travel/internal/adapter/scraper"
 	"go-travel/internal/adapter/transport"
 	"go-travel/internal/adapter/worldbank"
@@ -105,7 +106,8 @@ const landingPage = `<!DOCTYPE html>
       <a class="card" href="/health"><strong>Health</strong><span>Статус сервиса и подключения к БД</span></a>
       <a class="card" href="/api/v1/sources"><strong>Источники</strong><span>Что подключено и какие данные отдаёт</span></a>
       <a class="card" href="/api/v1/destinations?page_size=10"><strong>Направления</strong><span>Первые 10 направлений из каталога</span></a>
-      <a class="card" href="/api/v1/tickets?page_size=10"><strong>Билеты</strong><span>Авиа, ЖД и автобусные билеты</span></a>
+      <a class="card" href="/api/v1/tickets?page_size=10"><strong>Билеты</strong><span>Авиа, ЖД и автобусные билеты, перевод RU/EN</span></a>
+      <a class="card" href="/api/v1/tickets/russian?page_size=10"><strong>Российские билеты</strong><span>ЖД, авиа и автобусы по России, цены в рублях</span></a>
       <a class="card" href="/admin"><strong>Админ-панель</strong><span>Статистика, безопасность и push</span></a>
     </div>
     <p class="note">С телефона откройте этот же адрес, заменив <code>localhost</code> на IP компьютера в той же Wi-Fi сети.</p>
@@ -186,6 +188,13 @@ func main() {
 		scraperSrc, countriesNowSrc, worldBankSrc,
 		msp2Src, flightSrc, railSrc,
 		hotelSrc, cruiseSrc, excursionSrc, busSrc,
+	}
+	// Regional MSP servers: Russian rail/air/bus tickets, Russian tour offers
+	// (resorts, Golden Ring, Baikal, Altai, Karelia, Caucasus) and international
+	// transport aggregators (CIS rail, European rail/bus, low-cost, charter and
+	// premium flights).
+	for _, src := range regional.AllSources() {
+		sources = append(sources, src)
 	}
 	if cfg.Mock.Enabled {
 		sources = append(sources, mockSrc)
@@ -344,7 +353,7 @@ func main() {
 	})
 
 	srv := &http.Server{
-		Addr:         ":" + strconv.Itoa(cfg.App.Port),
+		Addr:         net.JoinHostPort(cfg.App.Host, strconv.Itoa(cfg.App.Port)),
 		Handler:      r,
 		ReadTimeout:  cfg.AppTimeout(cfg.App.ReadTimeout),
 		WriteTimeout: cfg.AppTimeout(cfg.App.WriteTimeout),
@@ -354,6 +363,7 @@ func main() {
 		port := strconv.Itoa(cfg.App.Port)
 		slog.Info("================================================")
 		slog.Info("GoTravel API started", "env", cfg.App.Env, "version", "1.6.0")
+		slog.Info("Listen:    " + srv.Addr)
 		slog.Info("REST API:  http://localhost:" + port)
 		for _, u := range lanURLs(cfg.App.Port) {
 			slog.Info("LAN API:   " + u)

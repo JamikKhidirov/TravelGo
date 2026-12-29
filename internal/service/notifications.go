@@ -32,6 +32,18 @@ func (s *TicketService) Search(ctx context.Context, q, typ string, p *model.Pagi
 	return s.repo.SearchTickets(ctx, q, typ, p)
 }
 
+// ListFiltered lists tickets using the extended filter set (source, currency,
+// country, carrier, class, Russian-only, sort, ...).
+func (s *TicketService) ListFiltered(ctx context.Context, f model.TicketFilter, p *model.Pagination) ([]model.Ticket, int, error) {
+	return s.repo.GetTicketsFiltered(ctx, f, p)
+}
+
+// SearchFiltered searches tickets with the extended filter set, keeping the
+// price-first ordering unless f.Sort is set explicitly.
+func (s *TicketService) SearchFiltered(ctx context.Context, f model.TicketFilter, p *model.Pagination) ([]model.Ticket, int, error) {
+	return s.repo.SearchTicketsFiltered(ctx, f, p)
+}
+
 func (s *TicketService) Get(ctx context.Context, id uuid.UUID) (*model.Ticket, error) {
 	return s.repo.GetTicket(ctx, id)
 }

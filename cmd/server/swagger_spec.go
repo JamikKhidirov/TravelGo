@@ -9,12 +9,25 @@ info:
     realtime geolocation over WebSocket and exposes REST endpoints.
 
     Public API sources require no keys (CityAPI, CountriesNow, World Bank).
-    Additional MSP aggregators (hotels, cruises, excursions, bus/flight/rail
-    tickets) generate offers locally, so the demo works offline too.
+    Additional MSP aggregators generate offers locally, so the demo works
+    offline too: 45 regional servers, including Russian rail/air/bus tickets
+    by region (ru_*_msp_server, RUB), regional Russian tour offers (resorts,
+    Golden Ring, Baikal, Altai, Karelia, Caucasus, SPA, river cruises, winter,
+    Siberia, Far East, Ural, Volga, Northwest, Center, CIS) and international
+    transport (cis_rail, intl_rail, intl_bus, lowcost_air, charter_air,
+    premium_air), plus the base MSP servers (mock, msp2, flight, rail, bus,
+    hotel, cruise, excursion). Catalog sources and capabilities:
+    GET /api/v1/sources.
+
+    Tickets support RU/EN translation: every ticket response includes a
+    "translations" object with "ru" and "en" views, and the optional
+    lang=ru|en query parameter localizes the main fields. Without lang the
+    stored fields are returned unchanged (backwards compatible). Use
+    GET /api/v1/translate or POST /api/v1/translate to translate individual
+    terms (cities, countries, carriers, classes).
 
     WebSocket: connect to /ws?room=global&user_id=<uuid>&name=<name>. See
-    docs/WEBSOCKET.md for the full message protocol. Catalog sources and their
-    capabilities are available at GET /api/v1/sources.
+    docs/WEBSOCKET.md for the full message protocol.
   version: 1.6.0
 servers:
   - url: http://localhost:8080
@@ -42,6 +55,7 @@ tags:
   - name: reviews
   - name: vouchers
   - name: tickets
+  - name: translate
   - name: push
   - name: admin
   - name: realtime
@@ -83,6 +97,18 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    Lang:
+      name: lang
+      in: query
+      required: false
+      description: Localize ticket fields to the requested language. Omit to keep stored values untouched (translations object is still returned).
+      schema: { type: string, enum: [ru, en] }
+    TicketSort:
+      name: sort
+      in: query
+      required: false
+      description: Result ordering. Default for GET /tickets is departure_asc; for /tickets/search it is price_asc.
+      schema: { type: string, enum: [price_asc, price_desc, departure_asc, departure_desc, duration_asc, duration_desc] }
   schemas:
     Response:
       type: object
@@ -424,10 +450,50 @@ components:
         number: { type: string, example: FL501 }
         class: { type: string, example: economy }
         available_seats: { type: integer, example: 24 }
-        source: { type: string, readOnly: true }
-        external_id: { type: string, readOnly: true }
+        source: { type: string, readOnly: true, example: ru_rail_msp_server }
+        external_id: { type: string, readOnly: true, example: "ru_rail_msp_server:ticket:0" }
         created_at: { type: string, format: date-time, readOnly: true }
         updated_at: { type: string, format: date-time, readOnly: true }
+        translations:
+          type: object
+          readOnly: true
+          description: Additive RU/EN translation of the human-readable fields. Always present in ticket list/search/get responses.
+          additionalProperties:
+            $ref: '#/components/schemas/TicketTranslation'
+    TicketTranslation:
+      type: object
+      description: Localized view of a ticket (RU and EN are always provided).
+      properties:
+        origin_city: { type: string, example: Москва }
+        origin_country: { type: string, example: Россия }
+        destination_city: { type: string, example: Санкт-Петербург }
+        destination_country: { type: string, example: Россия }
+        carrier: { type: string, example: РЖД }
+        class: { type: string, example: купе }
+    TranslateResult:
+      type: object
+      properties:
+        text: { type: string, example: Москва }
+        translation: { type: string, example: Moscow }
+        to: { type: string, enum: [ru, en] }
+        found: { type: boolean, description: false when the term is unknown and returned as-is }
+        kind: { type: string, enum: [city, country, carrier, class] }
+        translations:
+          type: object
+          additionalProperties: { type: string }
+          example: { ru: Москва, en: Moscow }
+    TranslateBulkRequest:
+      type: object
+      properties:
+        text: { type: string, example: Москва }
+        texts:
+          type: array
+          maxItems: 200
+          items: { type: string }
+          example: [Москва, Санкт-Петербург, РЖД]
+        to: { type: string, enum: [ru, en], default: en }
+        lang: { type: string, enum: [ru, en], description: Alias of to }
+        kind: { type: string, enum: [city, country, carrier, class] }
     DeviceToken:
       type: object
       required: [platform, token]
@@ -1727,37 +1793,123 @@ paths:
     get:
       tags: [tickets]
       summary: List and filter tickets
+      description: |
+        Returns tickets from all connected MSP servers (Russian rail/air/bus,
+        international flights/trains/buses, demo servers). Every item contains
+        "translations" with RU and EN views. Historical query parameters keep
+        working exactly as before; new filters are additive.
       security: []
       parameters:
         - { name: type, in: query, schema: { type: string, enum: [flight, train, bus] } }
         - { name: origin, in: query, schema: { type: string } }
         - { name: destination, in: query, schema: { type: string } }
         - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: source, in: query, schema: { type: string }, description: "Exact source name, e.g. ru_rail_msp_server", example: ru_rail_msp_server }
+        - { name: currency, in: query, schema: { type: string }, example: RUB }
+        - { name: country, in: query, schema: { type: string }, description: "Matches origin_country OR destination_country", example: Россия }
+        - { name: origin_country, in: query, schema: { type: string } }
+        - { name: destination_country, in: query, schema: { type: string } }
+        - { name: carrier, in: query, schema: { type: string }, example: РЖД }
+        - { name: class, in: query, schema: { type: string }, example: купе }
+        - { name: q, in: query, schema: { type: string }, description: "Free-text search over cities, countries, carrier, number" }
+        - $ref: '#/components/parameters/TicketSort'
+        - $ref: '#/components/parameters/Lang'
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Ticket' }
+                  meta: { type: object }
+        '400': { description: Invalid filter, from, sort or lang }
   /api/v1/tickets/search:
     get:
       tags: [tickets]
-      summary: Search tickets by city or carrier
+      summary: Search tickets by city, carrier, country or number
+      description: Same filters as GET /api/v1/tickets; default order is price ASC when sort is omitted.
       security: []
       parameters:
         - { name: q, in: query, schema: { type: string } }
         - { name: type, in: query, schema: { type: string, enum: [flight, train, bus] } }
+        - { name: source, in: query, schema: { type: string } }
+        - { name: currency, in: query, schema: { type: string } }
+        - { name: country, in: query, schema: { type: string } }
+        - { name: origin_country, in: query, schema: { type: string } }
+        - { name: destination_country, in: query, schema: { type: string } }
+        - { name: carrier, in: query, schema: { type: string } }
+        - { name: class, in: query, schema: { type: string } }
+        - $ref: '#/components/parameters/TicketSort'
+        - $ref: '#/components/parameters/Lang'
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
       responses:
         '200': { description: OK }
+        '400': { description: Invalid filter, sort or lang }
+  /api/v1/tickets/russian:
+    get:
+      tags: [tickets]
+      summary: Russian tickets (departure or arrival in Russia)
+      description: |
+        Convenience filter over the ticket catalog: origin_country or
+        destination_country equals Россия/Russia. Includes Russian rail
+        (ru_rail_msp_server), air (ru_air_msp_server), bus
+        (ru_bus_msp_server), charter (charter_air_msp_server) and demo
+        tickets that touch Russia. Supports the same type/q/source/currency/
+        carrier/class/sort/lang parameters as GET /api/v1/tickets.
+      security: []
+      parameters:
+        - { name: type, in: query, schema: { type: string, enum: [flight, train, bus] } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: source, in: query, schema: { type: string } }
+        - { name: currency, in: query, schema: { type: string } }
+        - { name: carrier, in: query, schema: { type: string } }
+        - { name: class, in: query, schema: { type: string } }
+        - $ref: '#/components/parameters/TicketSort'
+        - $ref: '#/components/parameters/Lang'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Ticket' }
+                  meta: { type: object }
+        '400': { description: Invalid filter, sort or lang }
   /api/v1/tickets/{id}:
     parameters:
       - $ref: '#/components/parameters/IdPath'
     get:
       tags: [tickets]
-      summary: Get ticket
+      summary: Get ticket by ID
       security: []
+      parameters:
+        - $ref: '#/components/parameters/Lang'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/Ticket' }
+        '400': { description: Invalid id or lang }
         '404': { description: Not found }
   /api/v1/cities/{city}/packages:
     get:
@@ -1766,8 +1918,58 @@ paths:
       security: []
       parameters:
         - { name: city, in: path, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/Lang'
       responses:
         '200': { description: OK }
+  /api/v1/translate:
+    get:
+      tags: [translate]
+      summary: Translate a single travel term (RU <-> EN)
+      description: Offline dictionary of cities, countries, carriers and ticket classes. Unknown terms are returned as-is with found=false.
+      security: []
+      parameters:
+        - { name: text, in: query, required: true, schema: { type: string }, example: Москва }
+        - { name: to, in: query, schema: { type: string, enum: [ru, en], default: en }, description: "Target language; lang is accepted as an alias" }
+        - { name: lang, in: query, schema: { type: string, enum: [ru, en] }, description: Alias of to }
+        - { name: kind, in: query, schema: { type: string, enum: [city, country, carrier, class] }, description: Optional dictionary hint; without it all dictionaries are checked }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/TranslateResult' }
+        '400': { description: Missing text, unsupported language or kind }
+    post:
+      tags: [translate]
+      summary: Translate up to 200 travel terms (RU <-> EN)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TranslateBulkRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      to: { type: string, enum: [ru, en] }
+                      count: { type: integer }
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/TranslateResult' }
+        '400': { description: Invalid request, too many texts or unsupported language }
   /api/v1/devices:
     get:
       tags: [push]

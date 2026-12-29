@@ -599,10 +599,39 @@ Backend acts as an aggregation layer: tickets are collected from several MSP sou
 
 | Метод | Путь | Описание |
 |---|---|---|
-| GET | `/api/v1/tickets` | Список билетов (`type`, `origin`, `destination`, `from`) |
-| GET | `/api/v1/tickets/search` | Поиск (`q`, `type`) |
-| GET | `/api/v1/tickets/{id}` | Билет по ID |
-| GET | `/api/v1/cities/{city}/packages` | Пакеты по городу: destinations + tours + vouchers + tickets |
+| GET | `/api/v1/tickets` | Список билетов (`type`, `origin`, `destination`, `from`, `source`, `currency`, `country`, `origin_country`, `destination_country`, `carrier`, `class`, `q`, `sort`, `lang`) |
+| GET | `/api/v1/tickets/search` | Поиск (`q`, `type` + все фильтры `/tickets`; по умолчанию сортировка по цене) |
+| GET | `/api/v1/tickets/russian` | Билеты, вылетающие/прибывающие в Россию (`Россия`/`Russia`); поддерживает `type`, `q`, `source`, `currency`, `carrier`, `class`, `sort`, `lang` |
+| GET | `/api/v1/tickets/{id}` | Билет по ID (необязательный `lang=ru|en`) |
+| GET | `/api/v1/cities/{city}/packages` | Пакеты по городу: destinations + tours + vouchers + tickets (необязательный `lang`) |
+| GET | `/api/v1/translate` | Перевод термина RU↔EN: `text` (обязательно), `to`/`lang` (`ru`/`en`, по умолчанию `en`), `kind` (`city`/`country`/`carrier`/`class`) |
+| POST | `/api/v1/translate` | Массовый перевод до 200 терминов: `{"texts":["Москва","РЖД"],"to":"en"}` |
+
+Существующие параметры и их поведение не изменились: без новых параметров
+`/tickets` по-прежнему сортирует по `departure_at ASC`, `/tickets/search` — по
+цене, а поля билета остаются в исходном виде. `sort`: `price_asc`,
+`price_desc`, `departure_asc`, `departure_desc`, `duration_asc`,
+`duration_desc`. `source` — точное имя источника (например,
+`ru_rail_msp_server`, `ru_air_msp_server`, `ru_bus_msp_server`,
+`charter_air_msp_server`, `lowcost_air_msp_server`).
+
+Каждый билет в ответах содержит дополнительное поле `translations` с двумя
+языками (`ru` и `en`); при `lang=en` или `lang=ru` основные поля
+(`origin_city`, `origin_country`, `destination_city`, `destination_country`,
+`carrier`, `class`) заменяются локализованными значениями:
+
+```json
+{
+  "origin_city": "Москва",
+  "destination_city": "Санкт-Петербург",
+  "carrier": "РЖД",
+  "class": "купе",
+  "translations": {
+    "ru": {"origin_city": "Москва", "origin_country": "Россия", "destination_city": "Санкт-Петербург", "destination_country": "Россия", "carrier": "РЖД", "class": "купе"},
+    "en": {"origin_city": "Moscow", "origin_country": "Russia", "destination_city": "Saint Petersburg", "destination_country": "Russia", "carrier": "Russian Railways", "class": "coupe"}
+  }
+}
+```
 
 Примеры:
 
@@ -610,10 +639,19 @@ Backend acts as an aggregation layer: tickets are collected from several MSP sou
 curl "http://localhost:8080/api/v1/tickets?type=flight&origin=Moscow&destination=Istanbul"
 curl "http://localhost:8080/api/v1/tickets?type=train&page=1&page_size=20"
 curl "http://localhost:8080/api/v1/tickets/search?q=Paris"
-curl "http://localhost:8080/api/v1/cities/Moscow/packages"
+curl "http://localhost:8080/api/v1/tickets/russian?page_size=20"
+curl "http://localhost:8080/api/v1/tickets?source=ru_rail_msp_server&currency=RUB&sort=price_asc"
+curl "http://localhost:8080/api/v1/tickets/russian?source=ru_air_msp_server&lang=en&page_size=10"
+curl "http://localhost:8080/api/v1/tickets?country=%D0%A0%D0%BE%D1%81%D1%81%D0%B8%D1%8F&carrier=%D0%A0%D0%96%D0%94"
+curl "http://localhost:8080/api/v1/translate?text=%D0%9C%D0%BE%D1%81%D0%BA%D0%B2%D0%B0&to=en"
+curl -X POST http://localhost:8080/api/v1/translate -H "Content-Type: application/json" \
+  -d '{"texts":["Москва","Санкт-Петербург","РЖД","купе"],"to":"en"}'
+curl "http://localhost:8080/api/v1/cities/Moscow/packages?lang=en"
 ```
 
-Типы билетов: `flight`, `train`, `bus`.
+Типы билетов: `flight`, `train`, `bus`. Ошибки валидации (`from` не RFC3339,
+неизвестный `sort`, `lang` не `ru`/`en`, пустой `text` в `/translate`)
+возвращают `400`.
 
 ### Devices и push-уведомления
 

@@ -26,6 +26,38 @@ type Ticket struct {
 	ExternalID         string    `json:"external_id" db:"external_id"`
 	CreatedAt          time.Time `json:"created_at" db:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at" db:"updated_at"`
+
+	// Translations is an additive, non-persisted field filled by the API layer
+	// for every ticket: {"ru": {...}, "en": {...}}.
+	Translations map[string]TicketTranslation `json:"translations,omitempty" db:"-"`
+}
+
+// TicketTranslation is one localized view of a ticket's human-readable fields.
+type TicketTranslation struct {
+	OriginCity         string `json:"origin_city"`
+	OriginCountry      string `json:"origin_country"`
+	DestinationCity    string `json:"destination_city"`
+	DestinationCountry string `json:"destination_country"`
+	Carrier            string `json:"carrier"`
+	Class              string `json:"class"`
+}
+
+// TicketFilter narrows the ticket list. Zero values mean "no filter".
+type TicketFilter struct {
+	Type               string
+	Origin             string
+	Destination        string
+	From               *time.Time
+	Source             string
+	Currency           string
+	Country            string // matches origin_country OR destination_country
+	OriginCountry      string
+	DestinationCountry string
+	Carrier            string
+	Class              string
+	RussianOnly        bool
+	Query              string
+	Sort               string // price_asc | price_desc | departure_asc | departure_desc | duration_asc
 }
 
 type DeviceToken struct {
