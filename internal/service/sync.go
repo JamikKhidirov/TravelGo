@@ -19,8 +19,9 @@ import (
 var ErrSyncInProgress = errors.New("sync already in progress")
 
 type SyncService struct {
-	repo    *repository.TravelRepository
-	sources []Source
+	repo         *repository.TravelRepository
+	sources      []Source
+	integrations []IntegrationMeta
 
 	mu      sync.Mutex
 	running bool
@@ -42,6 +43,28 @@ type TicketSource interface {
 	FetchTickets(context.Context) ([]model.Ticket, error)
 }
 
+// HotelSource is implemented by sources that provide bookable hotels with
+// photo galleries.
+type HotelSource interface {
+	FetchHotels(context.Context) ([]model.Hotel, error)
+}
+
+// Pinger is implemented by external connectors that can verify connectivity.
+type Pinger interface {
+	Ping(context.Context) error
+}
+
+// IntegrationMeta describes a configured external connector. It is kept in
+// sync with the corresponding Source in the sources list.
+type IntegrationMeta struct {
+	Name             string   `json:"name"`
+	Protocol         string   `json:"protocol"`
+	URL              string   `json:"url"`
+	Enabled          bool     `json:"enabled"`
+	APIKeyConfigured bool     `json:"api_key_configured"`
+	Capabilities     []string `json:"capabilities"`
+}
+
 // Sources returns metadata about every configured source, in registration
 // order. Sources that do not implement SourceDescriber get a safe default.
 func (s *SyncService) Sources() []model.SourceInfo {
@@ -61,9 +84,58 @@ func (s *SyncService) Sources() []model.SourceInfo {
 		if _, ok := src.(TicketSource); ok {
 			info.Tickets = true
 		}
+		if _, ok := src.(HotelSource); ok {
+			info.Hotels = true
+		}
 		out = append(out, info)
 	}
 	return out
+}
+
+// SetIntegrations stores metadata for configured external connectors.
+func (s *SyncService) SetIntegrations(metas []IntegrationMeta) {
+	s.integrations = append([]IntegrationMeta(nil), metas...)
+}
+
+// Integrations returns metadata about configured external connectors.
+func (s *SyncService) Integrations() []IntegrationMeta {
+	return append([]IntegrationMeta(nil), s.integrations...)
+}
+
+// TestSource pings an external source by name and returns "ok" or an error.
+func (s *SyncService) TestSource(ctx context.Context, name string) (string, error) {
+	for _, m := range s.integrations {
+		if m.Name == name && !m.Enabled {
+			return "", fmt.Errorf("integration %q is disabled", name)
+		}
+	}
+	for _, src := range s.sources {
+		if src.Name() != name {
+			continue
+		}
+		if p, ok := src.(Pinger); ok {
+			if err := p.Ping(ctx); err != nil {
+				return "failed", err
+			}
+		}
+		return "ok", nil
+	}
+	return "", fmt.Errorf("source %q not found", name)
+}
+
+// SyncSource runs a sync for a single configured source by name.
+func (s *SyncService) SyncSource(ctx context.Context, name string) (*SourceResult, error) {
+	if !s.tryStart() {
+		return nil, ErrSyncInProgress
+	}
+	defer s.finish()
+	for _, src := range s.sources {
+		if src.Name() == name {
+			res := s.syncSource(ctx, src)
+			return &res, nil
+		}
+	}
+	return nil, fmt.Errorf("source %q not found", name)
 }
 
 // SourceResult describes one source inside a sync report.
@@ -72,6 +144,7 @@ type SourceResult struct {
 	Destinations int    `json:"destinations"`
 	Tours        int    `json:"tours"`
 	Tickets      int    `json:"tickets"`
+	Hotels       int    `json:"hotels"`
 	Records      int    `json:"records"`
 	Failed       int    `json:"failed"`
 	DurationMS   int64  `json:"duration_ms"`
@@ -217,11 +290,46 @@ func (s *SyncService) syncSource(ctx context.Context, src Source) SourceResult {
 			return failJob(fmt.Errorf("fetch tickets: %w", err))
 		}
 		for i := range tickets {
+			// Every ticket must carry photos, including offers from base
+			// adapters that predate the photo gallery fields.
+			if tickets[i].ImageURL == "" || len(tickets[i].Photos) == 0 {
+				gallery := model.PhotoGallery(tickets[i].Source+":"+tickets[i].ExternalID, 3)
+				if tickets[i].ImageURL == "" {
+					tickets[i].ImageURL = gallery[0]
+				}
+				if len(tickets[i].Photos) == 0 {
+					tickets[i].Photos = gallery
+				}
+			}
 			if err := s.repo.CreateTicket(ctx, &tickets[i]); err != nil {
 				res.Failed++
 				continue
 			}
 			res.Tickets++
+			res.Records++
+		}
+	}
+
+	if hs, ok := src.(HotelSource); ok {
+		hotels, err := hs.FetchHotels(ctx)
+		if err != nil {
+			return failJob(fmt.Errorf("fetch hotels: %w", err))
+		}
+		for i := range hotels {
+			if hotels[i].ImageURL == "" || len(hotels[i].Photos) == 0 {
+				gallery := model.PhotoGallery(hotels[i].Source+":"+hotels[i].ExternalID, 5)
+				if hotels[i].ImageURL == "" {
+					hotels[i].ImageURL = gallery[0]
+				}
+				if len(hotels[i].Photos) == 0 {
+					hotels[i].Photos = gallery
+				}
+			}
+			if err := s.repo.CreateHotel(ctx, &hotels[i]); err != nil {
+				res.Failed++
+				continue
+			}
+			res.Hotels++
 			res.Records++
 		}
 	}

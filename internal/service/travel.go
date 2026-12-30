@@ -208,3 +208,15 @@ func (s *TravelService) TopDestinations(ctx context.Context, limit int) ([]model
 func (s *TravelService) ListCountries(ctx context.Context) ([]string, error) {
 	return s.repo.DistinctCountries(ctx)
 }
+
+func (s *TravelService) SearchHotels(ctx context.Context, f model.HotelFilter, p *model.Pagination) ([]model.Hotel, int, error) {
+	return s.repo.SearchHotels(ctx, f, p)
+}
+
+func (s *TravelService) GetHotel(ctx context.Context, id uuid.UUID) (*model.Hotel, error) {
+	return s.repo.GetHotelByID(ctx, id)
+}
+
+func (s *TravelService) HotelsByCity(ctx context.Context, city string, limit int) ([]model.Hotel, error) {
+	return s.repo.GetHotelsByCity(ctx, city, limit)
+}

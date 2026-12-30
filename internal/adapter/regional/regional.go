@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 	"go-travel/internal/model"
 )
 
@@ -96,6 +97,7 @@ func (s *TicketSource) FetchTickets(ctx context.Context) ([]model.Ticket, error)
 		}
 		price := s.cfg.PriceMin + s.rand.Float64()*(s.cfg.PriceMax-s.cfg.PriceMin)
 		price = math.Round(price*100) / 100
+		photos := model.PhotoGallery(fmt.Sprintf("%s-%d", s.cfg.Source, i), 3)
 		out = append(out, model.Ticket{
 			ID:                 uuid.New(),
 			Type:               s.cfg.Type,
@@ -114,6 +116,8 @@ func (s *TicketSource) FetchTickets(ctx context.Context) ([]model.Ticket, error)
 			AvailableSeats:     5 + s.rand.Intn(90),
 			Source:             s.cfg.Source,
 			ExternalID:         fmt.Sprintf("%s:ticket:%d", s.cfg.Source, i),
+			ImageURL:           photos[0],
+			Photos:             photos,
 		})
 	}
 	return out, nil
@@ -221,19 +225,109 @@ func (s *TourSource) FetchTickets(ctx context.Context) ([]model.Ticket, error) {
 	return []model.Ticket{}, nil
 }
 
+// HotelConfig configures a synthetic hotel MSP server.
+type HotelConfig struct {
+	Source      string
+	Description string
+	Currency    string
+	Cities      []City
+	HotelNames  []string // fmt pattern with one %s for the city name
+	Amenities   []string
+	Count       int
+	PriceMin    float64
+	PriceMax    float64
+	StarMin     int
+	StarMax     int
+}
+
+// HotelSource generates bookable hotels with photo galleries for one hotel
+// provider. It implements Source and additionally FetchHotels.
+type HotelSource struct {
+	cfg  HotelConfig
+	rand *rand.Rand
+}
+
+// Name implements Source.
+func (s *HotelSource) Name() string { return s.cfg.Source }
+
+// Describe implements Source.
+func (s *HotelSource) Describe() model.SourceInfo {
+	return model.SourceInfo{
+		Name:           s.cfg.Source,
+		Kind:           "msp",
+		Description:    s.cfg.Description,
+		RequiresAPIKey: false,
+		Hotels:         true,
+	}
+}
+
+// FetchDestinations implements Source: hotel-only servers have no destinations.
+func (s *HotelSource) FetchDestinations(ctx context.Context) ([]model.Destination, error) {
+	return []model.Destination{}, nil
+}
+
+// FetchTours implements Source: hotel-only servers have no tours.
+func (s *HotelSource) FetchTours(ctx context.Context) ([]model.Tour, error) {
+	return []model.Tour{}, nil
+}
+
+// FetchTickets implements Source: hotel-only servers have no tickets.
+func (s *HotelSource) FetchTickets(ctx context.Context) ([]model.Ticket, error) {
+	return []model.Ticket{}, nil
+}
+
+// FetchHotels implements HotelSource.
+func (s *HotelSource) FetchHotels(ctx context.Context) ([]model.Hotel, error) {
+	out := make([]model.Hotel, 0, s.cfg.Count)
+	starsSpan := s.cfg.StarMax - s.cfg.StarMin + 1
+	if starsSpan < 1 {
+		starsSpan = 1
+	}
+	for i := 0; i < s.cfg.Count; i++ {
+		c := s.cfg.Cities[i%len(s.cfg.Cities)]
+		name := fmt.Sprintf(s.cfg.HotelNames[i%len(s.cfg.HotelNames)], c.City)
+		price := s.cfg.PriceMin + s.rand.Float64()*(s.cfg.PriceMax-s.cfg.PriceMin)
+		photos := model.PhotoGallery(fmt.Sprintf("%s-%d", s.cfg.Source, i), 5)
+		stars := s.cfg.StarMin + i%starsSpan
+		out = append(out, model.Hotel{
+			ID:            uuid.New(),
+			Name:          name,
+			City:          c.City,
+			Country:       c.Country,
+			Address:       fmt.Sprintf("%s, %s, %d", c.City, c.Country, 1+i%40),
+			Stars:         stars,
+			Rating:        math.Round((3.8+s.rand.Float64()*1.1)*100) / 100,
+			PricePerNight: math.Round(price*100) / 100,
+			Currency:      s.cfg.Currency,
+			Description:   fmt.Sprintf("Отель «%s» в городе %s (%s) от партнёра %s. %d★, удобное расположение и фото галерея.", name, c.City, c.Country, s.cfg.Source, stars),
+			ImageURL:      photos[0],
+			Photos:        photos,
+			Amenities:     pq.StringArray(s.cfg.Amenities),
+			Source:        s.cfg.Source,
+			ExternalID:    fmt.Sprintf("%s:hotel:%d", s.cfg.Source, i),
+		})
+	}
+	return out, nil
+}
+
 func route(from, fromCountry, to, toCountry string) Route {
 	return Route{From: from, FromCountry: fromCountry, To: to, ToCountry: toCountry}
 }
 
 func ru(from, to string) Route { return route(from, "Россия", to, "Россия") }
 
-// AllSources returns the 45 regional MSP servers in registration order: the 15
-// base servers plus 30 additional ones from extra.go.
+// AllSources returns the 125 regional MSP servers in registration order: the
+// 15 base servers, 30 from extra.go, 30 from extra2.go and 50 more from
+// extra3.go (15 rail, 15 air and 20 hotel servers, all returning photos).
 func AllSources() []Source {
 	seed := time.Now().UnixNano()
 	tickets := append(ticketConfigs(), extraTicketConfigs()...)
+	tickets = append(tickets, extraTicketConfigs2()...)
+	tickets = append(tickets, extraTicketConfigs3()...)
 	tours := append(tourConfigs(), extraTourConfigs()...)
-	out := make([]Source, 0, len(tickets)+len(tours))
+	tours = append(tours, extraTourConfigs2()...)
+	hotels := extraHotelConfigs()
+	out := make([]Source, 0, len(tickets)+len(tours)+len(hotels))
 	i := 0
 	for _, cfg := range tickets {
 		i++
@@ -242,6 +336,10 @@ func AllSources() []Source {
 	for _, cfg := range tours {
 		i++
 		out = append(out, &TourSource{cfg: cfg, rand: rand.New(rand.NewSource(seed + int64(1000+i)))})
+	}
+	for _, cfg := range hotels {
+		i++
+		out = append(out, &HotelSource{cfg: cfg, rand: rand.New(rand.NewSource(seed + int64(1000+i)))})
 	}
 	return out
 }

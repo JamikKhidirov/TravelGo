@@ -7,20 +7,39 @@ import (
 	"strings"
 	"time"
 
+	"go-travel/internal/adapter/external"
 	"gopkg.in/yaml.v3"
 )
 
 type Config struct {
-	App       AppConfig       `yaml:"app"`
-	DB        DBConfig        `yaml:"db"`
-	Redis     RedisConfig     `yaml:"redis"`
-	Kafka     KafkaConfig     `yaml:"kafka"`
-	Server    ServerConfig    `yaml:"server"`
-	Mock      MockConfig      `yaml:"mock"`
-	Sync      SyncConfig      `yaml:"sync"`
-	Security  SecurityConfig  `yaml:"security"`
-	RateLimit RateLimitConfig `yaml:"rate_limit"`
+	App          AppConfig          `yaml:"app"`
+	DB           DBConfig           `yaml:"db"`
+	Redis        RedisConfig        `yaml:"redis"`
+	Kafka        KafkaConfig        `yaml:"kafka"`
+	Server       ServerConfig       `yaml:"server"`
+	Mock         MockConfig         `yaml:"mock"`
+	Sync         SyncConfig         `yaml:"sync"`
+	Security     SecurityConfig     `yaml:"security"`
+	RateLimit    RateLimitConfig    `yaml:"rate_limit"`
+	Integrations IntegrationsConfig `yaml:"integrations"`
 }
+
+// IntegrationsConfig configures external REST/gRPC MSP connectors and the
+// bundled demo servers that make both protocols usable out of the box.
+type IntegrationsConfig struct {
+	DemoREST   DemoServerConfig             `yaml:"demo_rest"`
+	DemoGRPC   DemoServerConfig             `yaml:"demo_grpc"`
+	Connectors []external.IntegrationConfig `yaml:"connectors"`
+}
+
+// DemoServerConfig is the listen address of an embedded demo MSP server.
+type DemoServerConfig struct {
+	Enabled *bool  `yaml:"enabled"`
+	Addr    string `yaml:"addr"`
+}
+
+// IsEnabled reports whether the demo server should be started (default: on).
+func (d DemoServerConfig) IsEnabled() bool { return d.Enabled == nil || *d.Enabled }
 
 type AppConfig struct {
 	Name         string `yaml:"name"`
@@ -273,6 +292,61 @@ func (c *Config) applyEnvOverrides() {
 			c.Sync.TimeoutSeconds = n
 		}
 	}
+	c.applyIntegrationEnvOverrides()
+}
+
+// applyIntegrationEnvOverrides lets operators reconfigure external connectors
+// without editing YAML:
+//
+//	EXTERNAL_INTEGRATIONS_ENABLED=false         disable every connector + demo server
+//	MSP_REST_DEMO_ADDR / MSP_GRPC_DEMO_ADDR     demo listen addresses
+//	MSP_URL_<NAME> / MSP_API_KEY_<NAME> / MSP_ENABLED_<NAME>
+//	                                            per-connector overrides (NAME upper-cased, non-alnum -> _)
+func (c *Config) applyIntegrationEnvOverrides() {
+	if v := os.Getenv("MSP_REST_DEMO_ADDR"); v != "" {
+		c.Integrations.DemoREST.Addr = v
+	}
+	if v := os.Getenv("MSP_GRPC_DEMO_ADDR"); v != "" {
+		c.Integrations.DemoGRPC.Addr = v
+	}
+	for i := range c.Integrations.Connectors {
+		conn := &c.Integrations.Connectors[i]
+		suffix := envSuffix(conn.Name)
+		if suffix == "" {
+			continue
+		}
+		if v := os.Getenv("MSP_URL_" + suffix); v != "" {
+			conn.URL = v
+		}
+		if v := os.Getenv("MSP_API_KEY_" + suffix); v != "" {
+			conn.APIKey = v
+		}
+		if v := os.Getenv("MSP_ENABLED_" + suffix); v != "" {
+			b := v == "true" || v == "1"
+			conn.Enabled = &b
+		}
+	}
+	if v := os.Getenv("EXTERNAL_INTEGRATIONS_ENABLED"); v != "" && !(v == "true" || v == "1") {
+		off := false
+		c.Integrations.DemoREST.Enabled = &off
+		c.Integrations.DemoGRPC.Enabled = &off
+		for i := range c.Integrations.Connectors {
+			c.Integrations.Connectors[i].Enabled = &off
+		}
+	}
+}
+
+func envSuffix(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(strings.TrimSpace(name)) {
+		switch {
+		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	return strings.Trim(b.String(), "_")
 }
 
 func (c *Config) validate() error {
@@ -320,6 +394,12 @@ func (c *Config) validate() error {
 	}
 	if c.Sync.TimeoutSeconds <= 0 {
 		c.Sync.TimeoutSeconds = 120
+	}
+	if strings.TrimSpace(c.Integrations.DemoREST.Addr) == "" {
+		c.Integrations.DemoREST.Addr = "127.0.0.1:9091"
+	}
+	if strings.TrimSpace(c.Integrations.DemoGRPC.Addr) == "" {
+		c.Integrations.DemoGRPC.Addr = "127.0.0.1:9090"
 	}
 	// Header-based identity is a development-only shortcut.
 	if c.App.Env == "production" {

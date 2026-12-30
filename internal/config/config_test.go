@@ -30,6 +30,42 @@ db:
   sslmode: disable
 `
 
+func TestIntegrationsDefaultsAndEnvOverrides(t *testing.T) {
+	path := writeConfig(t, minimalConfig+`
+integrations:
+  connectors:
+    - name: partner_rest
+      protocol: rest
+      url: https://old.example.com
+      enabled: false
+      capabilities: [tickets]
+`)
+	t.Setenv("MSP_URL_PARTNER_REST", "https://new.example.com")
+	t.Setenv("MSP_API_KEY_PARTNER_REST", "k-123")
+	t.Setenv("MSP_ENABLED_PARTNER_REST", "true")
+	t.Setenv("MSP_GRPC_DEMO_ADDR", "127.0.0.1:19090")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Integrations.DemoREST.Addr != "127.0.0.1:9091" || !cfg.Integrations.DemoREST.IsEnabled() {
+		t.Fatalf("demo rest defaults = %+v", cfg.Integrations.DemoREST)
+	}
+	if cfg.Integrations.DemoGRPC.Addr != "127.0.0.1:19090" {
+		t.Fatalf("demo grpc addr = %q", cfg.Integrations.DemoGRPC.Addr)
+	}
+	if len(cfg.Integrations.Connectors) != 1 {
+		t.Fatalf("connectors = %d", len(cfg.Integrations.Connectors))
+	}
+	c := cfg.Integrations.Connectors[0]
+	if c.URL != "https://new.example.com" || c.APIKey != "k-123" || !c.IsEnabled() {
+		t.Fatalf("connector env overrides not applied: %+v", c)
+	}
+	if info := c.Info(); !info.APIKeyConfigured || len(info.Capabilities) != 1 || info.Capabilities[0] != "tickets" {
+		t.Fatalf("info = %+v", info)
+	}
+}
+
 func TestLoadAppliesPoolDefaults(t *testing.T) {
 	path := writeConfig(t, minimalConfig)
 	cfg, err := Load(path)

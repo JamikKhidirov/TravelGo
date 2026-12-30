@@ -12,8 +12,8 @@ import (
 
 func TestAllSourcesCountAndUniqueNames(t *testing.T) {
 	sources := AllSources()
-	if len(sources) < 45 {
-		t.Fatalf("sources = %d, want at least 45", len(sources))
+	if len(sources) < 125 {
+		t.Fatalf("sources = %d, want at least 125", len(sources))
 	}
 	seen := map[string]bool{}
 	for _, src := range sources {
@@ -26,14 +26,30 @@ func TestAllSourcesCountAndUniqueNames(t *testing.T) {
 		if info.Name != name || info.Kind != "msp" || info.RequiresAPIKey {
 			t.Fatalf("unexpected Describe() for %s: %+v", name, info)
 		}
-		if !info.Tickets && !(info.Destinations && info.Tours) {
+		if !info.Tickets && !info.Hotels && !(info.Destinations && info.Tours) {
 			t.Fatalf("source %s advertises no data: %+v", name, info)
+		}
+		if info.Hotels {
+			if _, ok := src.(interface {
+				FetchHotels(context.Context) ([]model.Hotel, error)
+			}); !ok {
+				t.Fatalf("source %s advertises hotels but has no FetchHotels", name)
+			}
 		}
 	}
 	for _, required := range []string{
 		"ru_rail_msp_server", "ru_air_msp_server", "ru_bus_msp_server", "ru_resort_msp_server",
 		"ru_rail_siberia_msp_server", "ru_air_far_east_msp_server", "ru_bus_caucasus_msp_server",
 		"ru_rail_premium_msp_server", "ru_spa_msp_server", "ru_winter_msp_server", "ru_cis_tour_msp_server",
+		"ru_rail_caucasus_msp_server", "ru_air_caucasus_msp_server", "ru_bus_caucasus_extra_msp_server",
+		"cis_rail_extra_msp_server", "intl_rail_extra_msp_server", "intl_air_extra_msp_server",
+		"intl_bus_extra_msp_server", "lowcost_air_extra_msp_server", "ru_hotel_msp_server",
+		"ru_sanatorium_caucasus_msp_server", "intl_tour_extra_msp_server",
+		"ru_rail_center_extra_msp_server", "ru_air_center_extra_msp_server",
+		"intl_rail_extra2_msp_server", "intl_air_extra2_msp_server",
+		"ru_hotel_moscow_msp_server", "ru_hotel_sochi_msp_server",
+		"ru_hotel_caucasus_msp_server", "ru_hotel_sanatorium_msp_server",
+		"intl_hotel_turkey_msp_server", "intl_hotel_europe_msp_server",
 	} {
 		if !seen[required] {
 			t.Fatalf("missing required source %q", required)
@@ -109,8 +125,67 @@ func TestTicketSourcesProduceValidLocalizedTickets(t *testing.T) {
 			}
 		}
 	}
-	if totalTickets < 850 {
-		t.Fatalf("ticket sources produced only %d tickets, want a large catalog (>=850)", totalTickets)
+	if totalTickets < 2000 {
+		t.Fatalf("ticket sources produced only %d tickets, want a large catalog (>=2000)", totalTickets)
+	}
+	for _, src := range AllSources() {
+		tickets, err := src.FetchTickets(context.Background())
+		if err != nil {
+			t.Fatalf("%s FetchTickets: %v", src.Name(), err)
+		}
+		for _, tk := range tickets {
+			if tk.ImageURL == "" || len(tk.Photos) == 0 {
+				t.Fatalf("%s ticket %s has no photos", src.Name(), tk.ExternalID)
+			}
+		}
+	}
+}
+
+func TestHotelSourcesProducePhotos(t *testing.T) {
+	ctx := context.Background()
+	hotelSources, totalHotels := 0, 0
+	for _, src := range AllSources() {
+		info := src.Describe()
+		if !info.Hotels {
+			continue
+		}
+		hotelSources++
+		hs, ok := src.(interface {
+			FetchHotels(context.Context) ([]model.Hotel, error)
+		})
+		if !ok {
+			t.Fatalf("%s advertises hotels but does not implement FetchHotels", src.Name())
+		}
+		hotels, err := hs.FetchHotels(ctx)
+		if err != nil {
+			t.Fatalf("%s FetchHotels: %v", src.Name(), err)
+		}
+		if len(hotels) == 0 {
+			t.Fatalf("%s returned no hotels", src.Name())
+		}
+		totalHotels += len(hotels)
+		seen := map[string]bool{}
+		for _, h := range hotels {
+			if h.Source != src.Name() || h.ExternalID == "" || h.Name == "" || h.City == "" || h.Country == "" {
+				t.Fatalf("%s hotel incomplete: %+v", src.Name(), h)
+			}
+			if seen[h.ExternalID] {
+				t.Fatalf("%s duplicate hotel external_id %q", src.Name(), h.ExternalID)
+			}
+			seen[h.ExternalID] = true
+			if h.PricePerNight <= 0 || h.Stars < 3 || h.Rating <= 0 {
+				t.Fatalf("%s hotel has invalid price/stars/rating: %+v", src.Name(), h)
+			}
+			if h.ImageURL == "" || len(h.Photos) < 3 || h.ImageURL != h.Photos[0] {
+				t.Fatalf("%s hotel %s has no photo gallery: image=%q photos=%d", src.Name(), h.Name, h.ImageURL, len(h.Photos))
+			}
+			if len(h.Amenities) == 0 {
+				t.Fatalf("%s hotel %s has no amenities", src.Name(), h.Name)
+			}
+		}
+	}
+	if hotelSources < 20 || totalHotels < 350 {
+		t.Fatalf("hotel catalog too small: sources=%d hotels=%d", hotelSources, totalHotels)
 	}
 }
 
@@ -156,7 +231,7 @@ func TestTourSourcesProduceDestinationsAndTours(t *testing.T) {
 			}
 		}
 	}
-	if totalDests < 120 || totalTours < 280 {
+	if totalDests < 180 || totalTours < 450 {
 		t.Fatalf("tour sources too small: destinations=%d tours=%d", totalDests, totalTours)
 	}
 }

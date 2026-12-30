@@ -2,7 +2,7 @@
   "info": {
     "name": "GoTravel API",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Complete GoTravel API collection: health, destinations, tours, events, sync, auth (JWT + refresh, MFA/TOTP, WebAuthn passkeys, sessions/devices), OAuth2/OIDC with PKCE, cart, orders, payments, reviews, vouchers, tickets, push, RBAC/ABAC and admin."
+    "description": "Complete GoTravel API collection: health, destinations, tours, events, sync (all / single source), auth (JWT + refresh, MFA/TOTP, WebAuthn passkeys, sessions/devices), OAuth2/OIDC with PKCE, cart, orders, payments, reviews, vouchers, tickets (RU/EN, transfers, photos), hotels (photos, filters, bilingual search), external REST/gRPC integrations, push, RBAC/ABAC and admin."
   },
   "variable": [
     {
@@ -123,6 +123,10 @@
     },
     {
       "key": "passkeyClientData",
+      "value": ""
+    },
+    {
+      "key": "hotelId",
       "value": ""
     }
   ],
@@ -329,6 +333,34 @@
             "method": "GET",
             "url": "{{baseUrl}}/api/v1/sync/jobs"
           }
+        },
+        {
+          "name": "Single Source (gRPC demo MSP)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/sync/sources/grpc_demo_msp",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "description": "Sync one source by name (admin). Works for external integrations and built-in sources."
+          }
+        },
+        {
+          "name": "Single Source (hotel MSP)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/sync/sources/ru_hotel_moscow_msp_server",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "description": "Sync one hotel MSP server (admin)."
+          }
         }
       ]
     },
@@ -340,7 +372,43 @@
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/api/v1/sources",
-            "description": "Returns every configured catalog source with kind (public-api/msp), data URL, whether an API key is required and which entities it produces (destinations/tours/tickets)."
+            "description": "Returns every configured catalog source with kind (public-api/msp), data URL, whether an API key is required and which entities it produces (destinations/tours/tickets/hotels)."
+          }
+        },
+        {
+          "name": "External Integrations",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/integrations",
+            "description": "Configured external MSP/API connectors (REST and gRPC) with protocol, URL, enabled flag, API key presence and capabilities."
+          }
+        },
+        {
+          "name": "Test gRPC Integration (admin)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/integrations/grpc_demo_msp/test",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "description": "Ping the gRPC demo MSP via grpc.health.v1.Health/Check."
+          }
+        },
+        {
+          "name": "Test REST Integration (admin)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/integrations/rest_demo_msp/test",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "description": "Ping the REST demo MSP via GET /health."
           }
         }
       ]
@@ -2186,6 +2254,56 @@
           }
         },
         {
+          "name": "Bilingual Search (EN query, RU data)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets/search?origin=Moscow&destination=Makhachkala&lang=en&page_size=20"
+          }
+        },
+        {
+          "name": "Transfer Fallback (Moscow -> Makhachkala)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?origin=Moscow&destination=Makhachkala&page_size=20"
+          },
+          "description": "Direct flights come first, followed by transfer itineraries (transfers/segments) with trains and mixed modes."
+        },
+        {
+          "name": "Transfer Fallback (trains only)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?origin=Moscow&destination=Makhachkala&type=train&lang=en&page_size=20"
+          }
+        },
+        {
+          "name": "Transfer Fallback (no direct route)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?origin=Moscow&destination=Derbent&page_size=10"
+          }
+        },
+        {
+          "name": "Caucasus Rail (new MSP)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=ru_rail_caucasus_msp_server&lang=en&page_size=20"
+          }
+        },
+        {
+          "name": "International Air (new MSP)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=intl_air_extra_msp_server&page_size=20"
+          }
+        },
+        {
+          "name": "Caucasus Sanatorium Tours (new MSP)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tours/search?q=Махачкала&page_size=20"
+          }
+        },
+        {
           "name": "Get",
           "request": {
             "method": "GET",
@@ -2197,6 +2315,123 @@
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}?lang=en"
+          }
+        },
+        {
+          "name": "New Rail MSP (extra3)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=ru_rail_center_extra_msp_server&lang=en&page_size=10",
+            "description": "Tickets from one of the 15 new railway MSP servers with photos and RU/EN translations."
+          }
+        },
+        {
+          "name": "New Air MSP (extra3)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=intl_air_europe_msp_server&page_size=10",
+            "description": "Tickets from one of the 15 new airline MSP servers with photos."
+          }
+        },
+        {
+          "name": "Tickets with Photos",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?type=train&source=ru_rail_msp_server&page_size=5",
+            "description": "Every ticket contains image_url and photos gallery."
+          }
+        },
+        {
+          "name": "External gRPC MSP Tickets",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets?source=grpc_demo_msp&lang=en&page_size=10",
+            "description": "Tickets synchronised from the external gRPC MSP demo server."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Hotels",
+      "item": [
+        {
+          "name": "List",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/hotels?page=1&page_size=20",
+            "description": "Hotels from 20 hotel MSP servers and REST/gRPC demo integrations. Each hotel includes image_url (cover) and photos gallery."
+          }
+        },
+        {
+          "name": "Search",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/hotels/search?q=Sochi&min_rating=4.5",
+            "description": "Bilingual search (RU/EN) with filters min_stars, min_rating, max_price, city, country, source and sort."
+          }
+        },
+        {
+          "name": "Moscow 4+ stars, cheapest first",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/hotels?city=%D0%9C%D0%BE%D1%81%D0%BA%D0%B2%D0%B0&min_stars=4&sort=price_asc",
+            "description": "Filter by Russian city name and stars, sort by price ascending."
+          }
+        },
+        {
+          "name": "Bilingual city search (Moscow)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/hotels?city=Moscow&max_price=12000",
+            "description": "English query matches Russian-stored rows."
+          }
+        },
+        {
+          "name": "Turkey hotels (USD)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/hotels?source=intl_hotel_turkey_msp_server&sort=rating_desc",
+            "description": "International hotel MSP server with USD prices and photo galleries."
+          }
+        },
+        {
+          "name": "Hotel MSP (Moscow)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/hotels?source=ru_hotel_moscow_msp_server",
+            "description": "One of the 15 Russian hotel MSP servers."
+          }
+        },
+        {
+          "name": "External REST MSP Hotels",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/hotels?source=rest_demo_msp",
+            "description": "Hotels synchronised from the external REST MSP demo server."
+          }
+        },
+        {
+          "name": "External gRPC MSP Hotels",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/hotels?source=grpc_demo_msp",
+            "description": "Hotels synchronised from the external gRPC MSP demo server."
+          }
+        },
+        {
+          "name": "City Hotels (Moscow)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/cities/Moscow/hotels?limit=10",
+            "description": "Hotels in a city by RU or EN name."
+          }
+        },
+        {
+          "name": "Get",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/hotels/{{hotelId}}",
+            "description": "Get hotel by UUID."
           }
         }
       ]

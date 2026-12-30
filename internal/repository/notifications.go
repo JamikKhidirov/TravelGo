@@ -7,14 +7,15 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go-travel/internal/i18n"
 	"go-travel/internal/model"
 )
 
 func (r *TravelRepository) CreateTicket(ctx context.Context, t *model.Ticket) error {
 	query := `
 		INSERT INTO tickets (id, type, provider, origin_city, origin_country, destination_city, destination_country,
-			departure_at, arrival_at, price, currency, carrier, number, class, available_seats, source, external_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+			departure_at, arrival_at, price, currency, carrier, number, class, available_seats, source, external_id, image_url, photos)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
 		ON CONFLICT (source, external_id) DO UPDATE SET
 			type = EXCLUDED.type,
 			provider = EXCLUDED.provider,
@@ -30,11 +31,13 @@ func (r *TravelRepository) CreateTicket(ctx context.Context, t *model.Ticket) er
 			number = EXCLUDED.number,
 			class = EXCLUDED.class,
 			available_seats = EXCLUDED.available_seats,
+			image_url = EXCLUDED.image_url,
+			photos = EXCLUDED.photos,
 			updated_at = NOW()
 		RETURNING id, created_at, updated_at`
 	row := r.db.QueryRowxContext(ctx, r.db.Rebind(query),
 		t.ID, t.Type, t.Provider, t.OriginCity, t.OriginCountry, t.DestinationCity, t.DestinationCountry,
-		t.DepartureAt, t.ArrivalAt, t.Price, t.Currency, t.Carrier, t.Number, t.Class, t.AvailableSeats, t.Source, t.ExternalID)
+		t.DepartureAt, t.ArrivalAt, t.Price, t.Currency, t.Carrier, t.Number, t.Class, t.AvailableSeats, t.Source, t.ExternalID, t.ImageURL, t.Photos)
 	return row.Scan(&t.ID, &t.CreatedAt, &t.UpdatedAt)
 }
 
@@ -68,67 +71,57 @@ func ticketOrder(sort string) string {
 }
 
 // GetTicketsFiltered lists tickets with any combination of optional filters.
+// Text filters are bilingual: city/country/carrier/class/q terms are expanded
+// with the offline RU<->EN dictionary, so "Moscow" also matches records stored
+// as "Москва" (and vice versa) without changing the response contract.
 func (r *TravelRepository) GetTicketsFiltered(ctx context.Context, f model.TicketFilter, p *model.Pagination) ([]model.Ticket, int, error) {
 	where := []string{"1=1"}
 	args := []interface{}{}
 	idx := 1
-	next := func() int {
-		i := idx
-		idx++
-		return i
-	}
 	if f.Type != "" {
-		where = append(where, fmt.Sprintf("type = $%d", next()))
-		args = append(args, f.Type)
+		i := addArg(&idx, &args, f.Type)
+		where = append(where, fmt.Sprintf("type = $%d", i))
 	}
 	if f.Origin != "" {
-		where = append(where, fmt.Sprintf("LOWER(origin_city) LIKE $%d", next()))
-		args = append(args, "%"+strings.ToLower(f.Origin)+"%")
+		where = append(where, sqlLikeAny("origin_city", i18n.SynonymsKind(f.Origin, i18n.KindCity), &idx, &args))
 	}
 	if f.Destination != "" {
-		where = append(where, fmt.Sprintf("LOWER(destination_city) LIKE $%d", next()))
-		args = append(args, "%"+strings.ToLower(f.Destination)+"%")
+		where = append(where, sqlLikeAny("destination_city", i18n.SynonymsKind(f.Destination, i18n.KindCity), &idx, &args))
 	}
 	if f.From != nil {
-		where = append(where, fmt.Sprintf("departure_at >= $%d", next()))
-		args = append(args, *f.From)
+		i := addArg(&idx, &args, *f.From)
+		where = append(where, fmt.Sprintf("departure_at >= $%d", i))
 	}
 	if f.Source != "" {
-		where = append(where, fmt.Sprintf("LOWER(source) = LOWER($%d)", next()))
-		args = append(args, f.Source)
+		i := addArg(&idx, &args, f.Source)
+		where = append(where, fmt.Sprintf("LOWER(source) = LOWER($%d)", i))
 	}
 	if f.Currency != "" {
-		where = append(where, fmt.Sprintf("UPPER(currency) = UPPER($%d)", next()))
-		args = append(args, f.Currency)
+		i := addArg(&idx, &args, f.Currency)
+		where = append(where, fmt.Sprintf("UPPER(currency) = UPPER($%d)", i))
 	}
 	if f.Country != "" {
-		i := next()
-		where = append(where, fmt.Sprintf("(LOWER(origin_country) = LOWER($%d) OR LOWER(destination_country) = LOWER($%d))", i, i))
-		args = append(args, f.Country)
+		where = append(where, sqlEqAnyPair("origin_country", "destination_country", i18n.SynonymsKind(f.Country, i18n.KindCountry), &idx, &args))
 	}
 	if f.OriginCountry != "" {
-		where = append(where, fmt.Sprintf("LOWER(origin_country) = LOWER($%d)", next()))
-		args = append(args, f.OriginCountry)
+		where = append(where, sqlEqAny("origin_country", i18n.SynonymsKind(f.OriginCountry, i18n.KindCountry), &idx, &args))
 	}
 	if f.DestinationCountry != "" {
-		where = append(where, fmt.Sprintf("LOWER(destination_country) = LOWER($%d)", next()))
-		args = append(args, f.DestinationCountry)
+		where = append(where, sqlEqAny("destination_country", i18n.SynonymsKind(f.DestinationCountry, i18n.KindCountry), &idx, &args))
 	}
 	if f.Carrier != "" {
-		where = append(where, fmt.Sprintf("LOWER(carrier) LIKE $%d", next()))
-		args = append(args, "%"+strings.ToLower(f.Carrier)+"%")
+		where = append(where, sqlLikeAny("carrier", i18n.SynonymsKind(f.Carrier, i18n.KindCarrier), &idx, &args))
 	}
 	if f.Class != "" {
-		where = append(where, fmt.Sprintf("LOWER(class) = LOWER($%d)", next()))
-		args = append(args, f.Class)
+		where = append(where, sqlEqAny("class", i18n.SynonymsKind(f.Class, i18n.KindClass), &idx, &args))
 	}
 	if f.RussianOnly {
 		where = append(where, "(LOWER(origin_country) IN ('россия','russia') OR LOWER(destination_country) IN ('россия','russia'))")
 	}
 	if f.Query != "" {
-		i := next()
-		where = append(where, fmt.Sprintf("(LOWER(origin_city) LIKE $%d OR LOWER(destination_city) LIKE $%d OR LOWER(carrier) LIKE $%d OR LOWER(number) LIKE $%d OR LOWER(origin_country) LIKE $%d OR LOWER(destination_country) LIKE $%d)", i, i, i, i, i, i))
-		args = append(args, "%"+strings.ToLower(f.Query)+"%")
+		where = append(where, sqlLikeAnyFields(
+			[]string{"origin_city", "destination_city", "carrier", "number", "origin_country", "destination_country"},
+			i18n.Synonyms(f.Query), &idx, &args))
 	}
 	clause := strings.Join(where, " AND ")
 	var total int
@@ -174,11 +167,17 @@ func (r *TravelRepository) GetTicketsByCity(ctx context.Context, city string, li
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
+	values := i18n.SynonymsKind(city, i18n.KindCity)
+	if len(values) == 0 {
+		return []model.Ticket{}, nil
+	}
+	idx := 1
+	args := []interface{}{}
+	where := sqlEqAnyPair("origin_city", "destination_city", values, &idx, &args)
+	limitIdx := addArg(&idx, &args, limit)
 	var tickets []model.Ticket
-	query := `SELECT * FROM tickets
-		WHERE LOWER(origin_city) = LOWER($1) OR LOWER(destination_city) = LOWER($1)
-		ORDER BY departure_at ASC LIMIT $2`
-	if err := r.db.SelectContext(ctx, &tickets, r.db.Rebind(query), city, limit); err != nil {
+	query := fmt.Sprintf(`SELECT * FROM tickets WHERE %s ORDER BY departure_at ASC LIMIT $%d`, where, limitIdx)
+	if err := r.db.SelectContext(ctx, &tickets, r.db.Rebind(query), args...); err != nil {
 		return nil, err
 	}
 	return tickets, nil
@@ -261,12 +260,20 @@ func (r *TravelRepository) GetVouchersByCity(ctx context.Context, city string, l
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
+	values := i18n.SynonymsKind(city, i18n.KindCity)
+	if len(values) == 0 {
+		return []model.Voucher{}, nil
+	}
+	idx := 1
+	args := []interface{}{}
+	cityCond := sqlEqAny("d.city", values, &idx, &args)
+	limitIdx := addArg(&idx, &args, limit)
 	var vouchers []model.Voucher
-	query := `SELECT v.* FROM vouchers v
+	query := fmt.Sprintf(`SELECT v.* FROM vouchers v
 		JOIN destinations d ON d.id = v.destination_id
-		WHERE LOWER(d.city) = LOWER($1) AND v.is_active = TRUE
-		ORDER BY v.price ASC LIMIT $2`
-	if err := r.db.SelectContext(ctx, &vouchers, r.db.Rebind(query), city, limit); err != nil {
+		WHERE %s AND v.is_active = TRUE
+		ORDER BY v.price ASC LIMIT $%d`, cityCond, limitIdx)
+	if err := r.db.SelectContext(ctx, &vouchers, r.db.Rebind(query), args...); err != nil {
 		return nil, err
 	}
 	return vouchers, nil

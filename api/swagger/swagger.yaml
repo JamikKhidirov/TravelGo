@@ -6,23 +6,40 @@ info:
     several sources, stores data in PostgreSQL, caches in Redis, streams
     realtime geolocation over WebSocket and exposes REST endpoints.
 
-    Public API sources require no keys (CityAPI, CountriesNow, World Bank).
+    Public API sources require no keys (CityAPI, CountriesNow, World Bank,
+    CountryJSON, Open Countries).
     Additional MSP aggregators generate offers locally, so the demo works
-    offline too: 45 regional servers, including Russian rail/air/bus tickets
+    offline too: 125 regional servers, including Russian rail/air/bus tickets
     by region (ru_*_msp_server, RUB), regional Russian tour offers (resorts,
     Golden Ring, Baikal, Altai, Karelia, Caucasus, SPA, river cruises, winter,
-    Siberia, Far East, Ural, Volga, Northwest, Center, CIS) and international
-    transport (cis_rail, intl_rail, intl_bus, lowcost_air, charter_air,
-    premium_air), plus the base MSP servers (mock, msp2, flight, rail, bus,
-    hotel, cruise, excursion). Catalog sources and capabilities:
-    GET /api/v1/sources.
+    Siberia, Far East, Ural, Volga, Northwest, Center, CIS, hotels,
+    sanatoriums, children/family, weekend, gastronomy, eco, active, culture
+    and international tours), international transport (cis_rail, intl_rail,
+    intl_bus, lowcost_air, charter_air, premium_air), 30 additional railway
+    and air servers (15 rail + 15 air) and 20 hotel servers (15 Russian +
+    5 international) that return bookable hotels with photo galleries.
+    Every ticket and hotel also carries image_url and photos. External MSP/API
+    servers are integrated over REST and gRPC (bundled rest_demo_msp and
+    grpc_demo_msp connectors; real partners are configured under
+    integrations.connectors), plus the base MSP servers (mock, msp2, flight,
+    rail, bus, hotel, cruise, excursion): 140 sources total (139 without
+    mock). Catalog sources and capabilities: GET /api/v1/sources. External
+    connectors: GET /api/v1/integrations.
 
     Tickets support RU/EN translation: every ticket response includes a
     "translations" object with "ru" and "en" views, and the optional
     lang=ru|en query parameter localizes the main fields. Without lang the
     stored fields are returned unchanged (backwards compatible). Use
     GET /api/v1/translate or POST /api/v1/translate to translate individual
-    terms (cities, countries, carriers, classes).
+    terms (cities, countries, carriers, classes). Ticket, destination and
+    tour search filters are bilingual: "Moscow" also matches records stored
+    as "Москва" (and vice versa). For origin -> destination ticket queries
+    the API also builds transfer itineraries through intermediate hubs and
+    returns them in the same Ticket shape with additive "transfers" and
+    "segments" fields. Direct tickets stay first in their original order;
+    transfer options are appended after them (or returned alone when there
+    are no direct tickets). With type=train it prefers train connections,
+    otherwise it mixes available modes.
 
     WebSocket: connect to /ws?room=global&user_id=<uuid>&name=<name>. See
     docs/WEBSOCKET.md for the full message protocol.
@@ -53,6 +70,8 @@ tags:
   - name: reviews
   - name: vouchers
   - name: tickets
+  - name: hotels
+  - name: integrations
   - name: translate
   - name: push
   - name: admin
@@ -309,6 +328,44 @@ components:
         external_id: { type: string, readOnly: true }
         created_at: { type: string, format: date-time, readOnly: true }
         updated_at: { type: string, format: date-time, readOnly: true }
+    Hotel:
+      type: object
+      description: Bookable accommodation with a photo gallery (image_url is the cover, photos holds all gallery images).
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        name: { type: string, example: "Отель «Москва Сити»" }
+        city: { type: string, example: Москва }
+        country: { type: string, example: Россия }
+        address: { type: string }
+        stars: { type: integer, minimum: 1, maximum: 5, example: 5 }
+        rating: { type: number, format: float, example: 4.8 }
+        price_per_night: { type: number, format: float, example: 9800 }
+        currency: { type: string, example: RUB }
+        description: { type: string }
+        image_url: { type: string, format: uri, description: Cover photo URL. }
+        photos:
+          type: array
+          description: Photo gallery; photos[0] equals image_url.
+          items: { type: string, format: uri }
+        amenities:
+          type: array
+          items: { type: string }
+        source: { type: string, readOnly: true, example: ru_hotel_moscow_msp_server }
+        external_id: { type: string, readOnly: true }
+        created_at: { type: string, format: date-time, readOnly: true }
+        updated_at: { type: string, format: date-time, readOnly: true }
+    IntegrationInfo:
+      type: object
+      description: Configured external MSP/API connector (REST or gRPC).
+      properties:
+        name: { type: string, example: grpc_demo_msp }
+        protocol: { type: string, enum: [rest, grpc] }
+        url: { type: string }
+        enabled: { type: boolean }
+        api_key_configured: { type: boolean }
+        capabilities:
+          type: array
+          items: { type: string, enum: [destinations, tours, tickets, hotels] }
     Voucher:
       type: object
       required: [title, destination_id, price]
@@ -450,6 +507,12 @@ components:
         available_seats: { type: integer, example: 24 }
         source: { type: string, readOnly: true, example: ru_rail_msp_server }
         external_id: { type: string, readOnly: true, example: "ru_rail_msp_server:ticket:0" }
+        image_url: { type: string, format: uri, readOnly: true, description: Additive cover photo of the ticket/route. }
+        photos:
+          type: array
+          readOnly: true
+          description: Additive photo gallery of the ticket/route.
+          items: { type: string, format: uri }
         created_at: { type: string, format: date-time, readOnly: true }
         updated_at: { type: string, format: date-time, readOnly: true }
         translations:
@@ -458,6 +521,43 @@ components:
           description: Additive RU/EN translation of the human-readable fields. Always present in ticket list/search/get responses.
           additionalProperties:
             $ref: '#/components/schemas/TicketTranslation'
+        transfers:
+          type: integer
+          readOnly: true
+          description: Additive field present only on transfer itineraries built for origin -> destination queries (1 for a two-leg journey).
+          example: 1
+        segments:
+          type: array
+          readOnly: true
+          description: Additive field present only on transfer itineraries; one entry per leg with its own schedule, price, carrier and layover.
+          items:
+            $ref: '#/components/schemas/TicketSegment'
+    TicketSegment:
+      type: object
+      description: One leg of a transfer itinerary.
+      properties:
+        ticket_id: { type: string, format: uuid }
+        type: { type: string, enum: [flight, train, bus] }
+        provider: { type: string }
+        origin_city: { type: string }
+        origin_country: { type: string }
+        destination_city: { type: string }
+        destination_country: { type: string }
+        departure_at: { type: string, format: date-time }
+        arrival_at: { type: string, format: date-time }
+        price: { type: number, format: float }
+        currency: { type: string }
+        carrier: { type: string }
+        number: { type: string }
+        class: { type: string }
+        available_seats: { type: integer }
+        source: { type: string }
+        external_id: { type: string }
+        image_url: { type: string, format: uri }
+        photos:
+          type: array
+          items: { type: string, format: uri }
+        layover_minutes: { type: integer, description: Wait before this leg departs (0 for the first leg). }
     TicketTranslation:
       type: object
       description: Localized view of a ticket (RU and EN are always provided).
@@ -679,6 +779,7 @@ paths:
     get:
       tags: [destinations]
       summary: Search destinations
+      description: Bilingual search — q/country/city match both Russian and English names (e.g. Sochi finds Сочи, Russia finds Россия).
       security: []
       parameters:
         - { name: q, in: query, schema: { type: string } }
@@ -757,6 +858,7 @@ paths:
     get:
       tags: [tours]
       summary: Search tours
+      description: Bilingual search — q matches tour titles/descriptions and destination city/country/name in both Russian and English.
       security: []
       parameters:
         - { name: q, in: query, schema: { type: string } }
@@ -819,16 +921,136 @@ paths:
     get:
       tags: [sources]
       summary: List configured catalog sources
-      description: Returns every source with kind (public-api/msp), data URL, whether it needs a key, and which entities it produces.
+      description: Returns every source with kind (public-api/msp), data URL, whether it needs a key, and which entities it produces (destinations, tours, tickets, hotels).
       security: []
       responses:
         '200': { description: Source list }
         '501': { description: Sync is not configured }
+  /api/v1/hotels:
+    get:
+      tags: [hotels]
+      summary: List and filter hotels with photo galleries
+      description: |
+        Hotels from 20 hotel MSP servers (15 Russian, 5 international) plus the
+        REST/gRPC demo connectors. Every hotel includes image_url (cover) and
+        photos (gallery), amenities, stars, rating and price_per_night. City,
+        country and q filters are bilingual (RU/EN).
+      security: []
+      parameters:
+        - { name: city, in: query, schema: { type: string }, description: City name in RU or EN, example: Москва }
+        - { name: country, in: query, schema: { type: string }, description: Country name in RU or EN, example: Россия }
+        - { name: q, in: query, schema: { type: string }, description: "Free-text search over name, city, country, address, description and source" }
+        - { name: source, in: query, schema: { type: string }, example: ru_hotel_moscow_msp_server }
+        - { name: min_stars, in: query, schema: { type: integer, minimum: 1, maximum: 5 } }
+        - { name: min_rating, in: query, schema: { type: number, format: float } }
+        - { name: max_price, in: query, schema: { type: number, format: float } }
+        - { name: sort, in: query, schema: { type: string, enum: [price_asc, price_desc, rating_desc, stars_desc], default: rating_desc } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Hotel' }
+                  meta: { type: object }
+        '400': { description: Invalid pagination }
+  /api/v1/hotels/search:
+    get:
+      tags: [hotels]
+      summary: Search hotels (alias of GET /api/v1/hotels)
+      description: Same bilingual filters and photo galleries as GET /api/v1/hotels.
+      security: []
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: city, in: query, schema: { type: string } }
+        - { name: country, in: query, schema: { type: string } }
+        - { name: source, in: query, schema: { type: string } }
+        - { name: min_stars, in: query, schema: { type: integer } }
+        - { name: min_rating, in: query, schema: { type: number, format: float } }
+        - { name: max_price, in: query, schema: { type: number, format: float } }
+        - { name: sort, in: query, schema: { type: string, enum: [price_asc, price_desc, rating_desc, stars_desc] } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200': { description: OK }
+  /api/v1/hotels/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [hotels]
+      summary: Get hotel by ID
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/Hotel' }
+        '400': { description: Invalid id }
+        '404': { description: Hotel not found }
+  /api/v1/cities/{city}/hotels:
+    get:
+      tags: [hotels]
+      summary: Hotels in a city (RU/EN city name)
+      security: []
+      parameters:
+        - { name: city, in: path, required: true, schema: { type: string }, example: Сочи }
+        - { name: limit, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+      responses:
+        '200': { description: OK }
+  /api/v1/integrations:
+    get:
+      tags: [integrations]
+      summary: List configured external REST/gRPC MSP integrations
+      description: |
+        Returns connectors from integrations.connectors with protocol, URL,
+        enabled flag, whether an API key is configured and supported
+        capabilities. Bundled rest_demo_msp and grpc_demo_msp are enabled by
+        default; real partners can be added in configs/config.yaml or via
+        MSP_URL_<NAME> / MSP_API_KEY_<NAME> / MSP_ENABLED_<NAME> env vars.
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/IntegrationInfo' }
+                  meta: { type: object }
+        '501': { description: Sync is not configured }
+  /api/v1/integrations/{name}/test:
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string }, example: grpc_demo_msp }
+    post:
+      tags: [integrations]
+      summary: Ping an external integration (admin)
+      description: Calls REST GET /health or gRPC grpc.health.v1.Health/Check for the named source.
+      responses:
+        '200': { description: Integration reachable, status ok }
+        '404': { description: Source not found }
+        '409': { description: Integration is disabled }
+        '502': { description: Ping failed }
   /api/v1/sync:
     post:
       tags: [sync]
       summary: Sync all MSP and public sources
-      description: Fetches every configured source, upserts records into PostgreSQL and returns a per-source report.
+      description: Fetches every configured source (140 sources incl. 50 new rail/air/hotel MSP servers and REST/gRPC integrations), upserts records into PostgreSQL and returns a per-source report.
       responses:
         '200': { description: Sync completed, report in data }
         '409': { description: Another sync run is already in progress }
@@ -839,6 +1061,17 @@ paths:
       summary: List sync jobs
       responses:
         '200': { description: OK }
+  /api/v1/sync/sources/{name}:
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string }, example: grpc_demo_msp }
+    post:
+      tags: [sync]
+      summary: Sync one source by name (admin)
+      description: Runs a sync for a single configured source (public API, MSP or external connector) and returns its per-source result.
+      responses:
+        '200': { description: Sync completed, result in data }
+        '404': { description: Source not found }
+        '409': { description: Another sync run is already in progress }
   /api/v1/auth/register:
     post:
       tags: [auth]
@@ -1795,7 +2028,14 @@ paths:
         Returns tickets from all connected MSP servers (Russian rail/air/bus,
         international flights/trains/buses, demo servers). Every item contains
         "translations" with RU and EN views. Historical query parameters keep
-        working exactly as before; new filters are additive.
+        working exactly as before; new filters are additive and bilingual:
+        origin/destination/country/carrier/class/q match both Russian and
+        English spellings. When origin and destination are both provided,
+        transfer itineraries through intermediate hubs are appended after
+        direct tickets (or returned alone when there are no direct tickets) in
+        the same Ticket shape plus additive transfers/segments; type=train
+        prefers all-train connections, while an empty type mixes trains,
+        flights and buses.
       security: []
       parameters:
         - { name: type, in: query, schema: { type: string, enum: [flight, train, bus] } }
@@ -1832,11 +2072,14 @@ paths:
     get:
       tags: [tickets]
       summary: Search tickets by city, carrier, country or number
-      description: Same filters as GET /api/v1/tickets; default order is price ASC when sort is omitted.
+      description: Same bilingual filters and origin/destination transfer fallback as GET /api/v1/tickets; default order is price ASC when sort is omitted.
       security: []
       parameters:
         - { name: q, in: query, schema: { type: string } }
         - { name: type, in: query, schema: { type: string, enum: [flight, train, bus] } }
+        - { name: origin, in: query, schema: { type: string }, description: Origin city; matches RU and EN names; enables transfer fallback with destination }
+        - { name: destination, in: query, schema: { type: string }, description: Destination city; matches RU and EN names; enables transfer fallback with origin }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: source, in: query, schema: { type: string } }
         - { name: currency, in: query, schema: { type: string } }
         - { name: country, in: query, schema: { type: string } }
@@ -1860,11 +2103,14 @@ paths:
         destination_country equals Россия/Russia. Includes Russian rail
         (ru_rail_msp_server), air (ru_air_msp_server), bus
         (ru_bus_msp_server), charter (charter_air_msp_server) and demo
-        tickets that touch Russia. Supports the same type/q/source/currency/
-        carrier/class/sort/lang parameters as GET /api/v1/tickets.
+        tickets that touch Russia. Supports the same type/origin/destination/
+        q/source/currency/carrier/class/sort/lang parameters as GET
+        /api/v1/tickets, including bilingual filters and transfer fallback.
       security: []
       parameters:
         - { name: type, in: query, schema: { type: string, enum: [flight, train, bus] } }
+        - { name: origin, in: query, schema: { type: string } }
+        - { name: destination, in: query, schema: { type: string } }
         - { name: q, in: query, schema: { type: string } }
         - { name: source, in: query, schema: { type: string } }
         - { name: currency, in: query, schema: { type: string } }
@@ -1912,7 +2158,7 @@ paths:
   /api/v1/cities/{city}/packages:
     get:
       tags: [tickets]
-      summary: City travel packages (destinations, tours, vouchers, tickets)
+      summary: City travel packages (destinations, tours, vouchers, tickets, hotels)
       security: []
       parameters:
         - { name: city, in: path, required: true, schema: { type: string } }

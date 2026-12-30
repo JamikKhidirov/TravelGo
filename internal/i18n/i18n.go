@@ -180,18 +180,89 @@ func DetectKind(text string) string {
 	return ""
 }
 
-func ticketTranslation(t model.Ticket, lang string) model.TicketTranslation {
-	tr := func(v, kind string) string {
-		out, _ := TranslateTo(v, lang, kind)
-		return out
+// SynonymsKind returns the original term plus its known RU/EN equivalents in
+// the given dictionary, deduplicated. The original value is always first and
+// unknown terms produce a single-element slice. It lets list/search filters
+// match records that are stored in the other language (e.g. "Moscow" finds
+// tickets stored as "Москва").
+func SynonymsKind(text, kind string) []string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil
 	}
+	out := []string{text}
+	seen := map[string]bool{normalize(text): true}
+	for _, lang := range SupportedLanguages() {
+		if v, ok := TranslateTo(text, lang, kind); ok {
+			key := normalize(v)
+			if !seen[key] {
+				seen[key] = true
+				out = append(out, v)
+			}
+		}
+	}
+	return out
+}
+
+// Synonyms returns the term plus its known equivalents across all dictionaries
+// (cities, countries, carriers and travel classes).
+func Synonyms(text string) []string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil
+	}
+	out := []string{text}
+	seen := map[string]bool{normalize(text): true}
+	for _, kind := range []string{KindClass, KindCity, KindCountry, KindCarrier} {
+		for _, lang := range SupportedLanguages() {
+			if v, ok := TranslateTo(text, lang, kind); ok {
+				key := normalize(v)
+				if !seen[key] {
+					seen[key] = true
+					out = append(out, v)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// CanonicalCity returns a normalized key equal for the RU and EN names of the
+// same city. It is used to match transfer hubs between legs stored in
+// different languages.
+func CanonicalCity(city string) string {
+	if v, ok := TranslateTo(city, LangEN, KindCity); ok {
+		return normalize(v)
+	}
+	return normalize(city)
+}
+
+func translateKind(v, kind, lang string) string {
+	out, _ := TranslateTo(v, lang, kind)
+	return out
+}
+
+// translateComposite translates carriers joined with " + " (transfer offers)
+// part by part so every leg gets localized while unknown names are kept.
+func translateComposite(v, kind, lang string) string {
+	if !strings.Contains(v, " + ") {
+		return translateKind(v, kind, lang)
+	}
+	parts := strings.Split(v, " + ")
+	for i, p := range parts {
+		parts[i] = translateKind(strings.TrimSpace(p), kind, lang)
+	}
+	return strings.Join(parts, " + ")
+}
+
+func ticketTranslation(t model.Ticket, lang string) model.TicketTranslation {
 	return model.TicketTranslation{
-		OriginCity:         tr(t.OriginCity, KindCity),
-		OriginCountry:      tr(t.OriginCountry, KindCountry),
-		DestinationCity:    tr(t.DestinationCity, KindCity),
-		DestinationCountry: tr(t.DestinationCountry, KindCountry),
-		Carrier:            tr(t.Carrier, KindCarrier),
-		Class:              tr(t.Class, KindClass),
+		OriginCity:         translateKind(t.OriginCity, KindCity, lang),
+		OriginCountry:      translateKind(t.OriginCountry, KindCountry, lang),
+		DestinationCity:    translateKind(t.DestinationCity, KindCity, lang),
+		DestinationCountry: translateKind(t.DestinationCountry, KindCountry, lang),
+		Carrier:            translateComposite(t.Carrier, KindCarrier, lang),
+		Class:              translateKind(t.Class, KindClass, lang),
 	}
 }
 
@@ -212,11 +283,27 @@ func EnrichTicket(t *model.Ticket, lang string) {
 		LangRU: ru,
 		LangEN: en,
 	}
-	switch NormalizeLang(lang) {
+	switch l := NormalizeLang(lang); l {
 	case LangRU:
 		applyTicketTranslation(t, ru)
+		localizeSegments(t.Segments, l)
 	case LangEN:
 		applyTicketTranslation(t, en)
+		localizeSegments(t.Segments, l)
+	}
+}
+
+// localizeSegments localizes each leg of a transfer offer when lang is set.
+// Without lang the stored segment fields stay unchanged.
+func localizeSegments(segments []model.TicketSegment, lang string) {
+	for i := range segments {
+		s := &segments[i]
+		s.OriginCity = translateKind(s.OriginCity, KindCity, lang)
+		s.OriginCountry = translateKind(s.OriginCountry, KindCountry, lang)
+		s.DestinationCity = translateKind(s.DestinationCity, KindCity, lang)
+		s.DestinationCountry = translateKind(s.DestinationCountry, KindCountry, lang)
+		s.Carrier = translateKind(s.Carrier, KindCarrier, lang)
+		s.Class = translateKind(s.Class, KindClass, lang)
 	}
 }
 

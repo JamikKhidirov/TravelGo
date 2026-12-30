@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"go-travel/internal/i18n"
 	"go-travel/internal/model"
 )
 
@@ -148,14 +149,10 @@ func (r *TravelRepository) GetDestinations(ctx context.Context, country, city st
 	var args []interface{}
 	argIdx := 1
 	if country != "" {
-		where += fmt.Sprintf(" AND country = $%d", argIdx)
-		args = append(args, country)
-		argIdx++
+		where += " AND " + sqlEqAny("country", i18n.SynonymsKind(country, i18n.KindCountry), &argIdx, &args)
 	}
 	if city != "" {
-		where += fmt.Sprintf(" AND city = $%d", argIdx)
-		args = append(args, city)
-		argIdx++
+		where += " AND " + sqlEqAny("city", i18n.SynonymsKind(city, i18n.KindCity), &argIdx, &args)
 	}
 
 	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM destinations %s", where)

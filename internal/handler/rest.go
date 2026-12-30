@@ -54,7 +54,14 @@ func (h *TravelHandler) RegisterRoutes(r *gin.Engine, mw *middleware.AuthMiddlew
 		api.DELETE("/tours/:id", adminOrGuide, h.deleteTour)
 		api.GET("/events", h.listEvents)
 		api.GET("/sources", h.listSources)
+		api.GET("/hotels", h.listHotels)
+		api.GET("/hotels/search", h.searchHotels)
+		api.GET("/hotels/:id", h.getHotel)
+		api.GET("/cities/:city/hotels", h.hotelsByCity)
+		api.GET("/integrations", h.listIntegrations)
+		api.POST("/integrations/:name/test", admin, h.testIntegration)
 		api.POST("/sync", admin, h.sync)
+		api.POST("/sync/sources/:name", admin, h.syncSource)
 		api.GET("/sync/jobs", admin, h.listSyncJobs)
 	}
 }

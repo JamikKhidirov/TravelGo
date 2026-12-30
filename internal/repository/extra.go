@@ -3,9 +3,11 @@ package repository
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"go-travel/internal/i18n"
 	"go-travel/internal/model"
 )
 
@@ -38,6 +40,39 @@ func (r *TravelRepository) MigrateExtra(ctx context.Context) error {
 	ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
 	ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
 	ALTER TABLE tours ADD COLUMN IF NOT EXISTS owner_id UUID REFERENCES users(id) ON DELETE SET NULL;
+
+	ALTER TABLE tickets ADD COLUMN IF NOT EXISTS image_url VARCHAR(500);
+	ALTER TABLE tickets ADD COLUMN IF NOT EXISTS photos TEXT[];
+	UPDATE tickets SET image_url = 'https://picsum.photos/seed/gotravel-' || id::text || '-1/800/600'
+	WHERE image_url IS NULL OR image_url = '';
+	UPDATE tickets SET photos = ARRAY[
+		'https://picsum.photos/seed/gotravel-' || id::text || '-1/800/600',
+		'https://picsum.photos/seed/gotravel-' || id::text || '-2/800/600',
+		'https://picsum.photos/seed/gotravel-' || id::text || '-3/800/600'
+	] WHERE photos IS NULL OR cardinality(photos) = 0;
+
+	CREATE TABLE IF NOT EXISTS hotels (
+		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+		name VARCHAR(255) NOT NULL,
+		city VARCHAR(100) NOT NULL,
+		country VARCHAR(100) NOT NULL,
+		address VARCHAR(255),
+		stars INTEGER DEFAULT 0,
+		rating NUMERIC(3,2) DEFAULT 0,
+		price_per_night NUMERIC(10,2) DEFAULT 0,
+		currency VARCHAR(10) DEFAULT 'USD',
+		description TEXT,
+		image_url VARCHAR(500),
+		photos TEXT[],
+		amenities TEXT[],
+		source VARCHAR(100),
+		external_id VARCHAR(255),
+		created_at TIMESTAMPTZ DEFAULT NOW(),
+		updated_at TIMESTAMPTZ DEFAULT NOW(),
+		UNIQUE(source, external_id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_hotels_city_country ON hotels(country, city);
+	CREATE INDEX IF NOT EXISTS idx_hotels_source_ext ON hotels(source, external_id);
 
 	CREATE TABLE IF NOT EXISTS auth_sessions (
 		id UUID PRIMARY KEY,
@@ -675,19 +710,13 @@ func (r *TravelRepository) SearchDestinations(ctx context.Context, q, country, c
 	var args []interface{}
 	argIdx := 1
 	if q != "" {
-		where += fmt.Sprintf(" AND (name ILIKE $%d OR country ILIKE $%d OR city ILIKE $%d OR description ILIKE $%d)", argIdx, argIdx, argIdx, argIdx)
-		args = append(args, "%"+q+"%")
-		argIdx++
+		where += " AND " + sqlLikeAnyFields([]string{"name", "country", "city", "description"}, i18n.Synonyms(q), &argIdx, &args)
 	}
 	if country != "" {
-		where += fmt.Sprintf(" AND country = $%d", argIdx)
-		args = append(args, country)
-		argIdx++
+		where += " AND " + sqlEqAny("country", i18n.SynonymsKind(country, i18n.KindCountry), &argIdx, &args)
 	}
 	if city != "" {
-		where += fmt.Sprintf(" AND city = $%d", argIdx)
-		args = append(args, city)
-		argIdx++
+		where += " AND " + sqlEqAny("city", i18n.SynonymsKind(city, i18n.KindCity), &argIdx, &args)
 	}
 	if minRating > 0 {
 		where += fmt.Sprintf(" AND rating >= $%d", argIdx)
@@ -718,9 +747,14 @@ func (r *TravelRepository) SearchTours(ctx context.Context, q string, destID *uu
 	var args []interface{}
 	argIdx := 1
 	if q != "" {
-		where += fmt.Sprintf(" AND (title ILIKE $%d OR description ILIKE $%d)", argIdx, argIdx)
-		args = append(args, "%"+q+"%")
-		argIdx++
+		parts := make([]string, 0)
+		for _, v := range i18n.Synonyms(q) {
+			i := addArg(&argIdx, &args, "%"+strings.ToLower(v)+"%")
+			parts = append(parts, fmt.Sprintf("(LOWER(title) LIKE $%d OR LOWER(description) LIKE $%d OR destination_id IN (SELECT id FROM destinations WHERE LOWER(city) LIKE $%d OR LOWER(country) LIKE $%d OR LOWER(name) LIKE $%d))", i, i, i, i, i))
+		}
+		if len(parts) > 0 {
+			where += " AND (" + strings.Join(parts, " OR ") + ")"
+		}
 	}
 	if destID != nil {
 		where += fmt.Sprintf(" AND destination_id = $%d", argIdx)

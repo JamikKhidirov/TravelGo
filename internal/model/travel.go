@@ -33,6 +33,7 @@ type SourceInfo struct {
 	Destinations   bool   `json:"destinations"`
 	Tours          bool   `json:"tours"`
 	Tickets        bool   `json:"tickets"`
+	Hotels         bool   `json:"hotels"`
 }
 
 type Tour struct {

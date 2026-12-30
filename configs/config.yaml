@@ -60,3 +60,39 @@ rate_limit:
   enabled: true
   requests_per_minute: 120
   auth_requests_per_minute: 10
+
+# External MSP/API integrations (REST and gRPC).
+# Built-in demo servers expose the same contract as real partners, so both
+# connectors work out of the box. Replace URL/connectors with real servers or
+# override with env vars: MSP_URL_<NAME>, MSP_API_KEY_<NAME>, MSP_ENABLED_<NAME>,
+# EXTERNAL_INTEGRATIONS_ENABLED=false, MSP_REST_DEMO_ADDR, MSP_GRPC_DEMO_ADDR.
+integrations:
+  demo_rest:
+    enabled: true
+    addr: 127.0.0.1:9091
+  demo_grpc:
+    enabled: true
+    addr: 127.0.0.1:9090
+  connectors:
+    # REST demo MSP: GET /health, /destinations, /tours, /tickets, /hotels
+    - name: rest_demo_msp
+      protocol: rest
+      url: http://127.0.0.1:9091
+      enabled: true
+      capabilities: [destinations, tours, tickets, hotels]
+    # gRPC demo MSP: grpc.health.v1 + /gotravel.msp.v1.MSP/Get<Resource> (JSON codec)
+    - name: grpc_demo_msp
+      protocol: grpc
+      url: 127.0.0.1:9090
+      enabled: true
+      grpc_method: /gotravel.msp.v1.MSP
+      capabilities: [destinations, tours, tickets, hotels]
+    # Example of a real external partner connector (disabled by default).
+    # Enable it and provide url/api_key via config or env:
+    #   MSP_URL_PARTNER_REST=... MSP_API_KEY_PARTNER_REST=... MSP_ENABLED_PARTNER_REST=true
+    - name: partner_rest
+      protocol: rest
+      url: https://partner.example.com/api/msp
+      api_key: ""
+      enabled: false
+      capabilities: [destinations, tours, tickets, hotels]

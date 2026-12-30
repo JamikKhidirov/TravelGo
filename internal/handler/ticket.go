@@ -165,6 +165,7 @@ func (h *TicketHandler) cityPackages(c *gin.Context) {
 	tours, _, _ := h.travelSvc.SearchTours(c.Request.Context(), city, nil, nil, 0, 0, 0, 0, p)
 	vouchers, _ := h.voucherSvc.ByCity(c.Request.Context(), city, 20)
 	tickets, _ := h.ticketSvc.ByCity(c.Request.Context(), city, 20)
+	hotels, _ := h.travelSvc.HotelsByCity(c.Request.Context(), city, 20)
 	i18n.EnrichTickets(tickets, i18n.NormalizeLang(c.Query("lang")))
 	c.JSON(http.StatusOK, model.Response{Success: true, Data: gin.H{
 		"city":         city,
@@ -172,6 +173,7 @@ func (h *TicketHandler) cityPackages(c *gin.Context) {
 		"tours":        tours,
 		"vouchers":     vouchers,
 		"tickets":      tickets,
+		"hotels":       hotels,
 	}})
 }
 

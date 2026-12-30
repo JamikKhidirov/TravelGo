@@ -21,6 +21,12 @@ flowchart LR
         M7["cruise_msp_server\nкруизы"]
         M8["excursion_msp_server\nэкскурсии"]
         M9["bus_msp_server\nавтобусы"]
+        M10["125 региональных MSP\nЖД · авиа · туры · отели"]
+    end
+
+    subgraph EXT["Внешние MSP/API (REST и gRPC)"]
+        E1["rest_demo_msp\nREST /health /destinations ..."]
+        E2["grpc_demo_msp\ngrpc.health.v1 + MSP"]
     end
 
     SYNC["SyncService\nfetch + upsert + report"] --> DB[("PostgreSQL")]
@@ -35,6 +41,9 @@ flowchart LR
     M7 --> SYNC
     M8 --> SYNC
     M9 --> SYNC
+    M10 --> SYNC
+    E1 --> SYNC
+    E2 --> SYNC
 
     DB --> API["REST API /api/v1"]
     DB --> WS["WebSocket /ws"]
@@ -70,7 +79,9 @@ flowchart TB
 1. `POST /api/v1/sync` запускает обход всех источников; фоновая синхронизация делает то же
    по расписанию (`sync.*`).
 2. Для каждого источника создаётся запись в `sync_jobs` со статусом `running`.
-3. Загружаются destinations, tours и tickets (если источник реализует `TicketSource`).
+3. Загружаются destinations, tours, tickets (если источник реализует `TicketSource`)
+   и hotels (если источник реализует `HotelSource`); каждый билет и отель получает
+   фотографии (`image_url` + галерея `photos`).
 4. Публичные адаптеры ходят по HTTP через общий клиент `internal/adapter/httpx`
    (retry, таймауты, User-Agent, лимит размера тела).
 5. Данные сохраняются через upsert по `(source, external_id)`, поэтому повторная
@@ -81,7 +92,14 @@ flowchart TB
 8. Ответ `/sync` содержит отчёт по источникам (`records`, `failed`, `sources[]`),
    клиент получает уже объединённые данные из одного API.
 9. `GET /api/v1/sources` отдаёт метаданные источников: тип, URL, нужен ли ключ,
-   какие сущности он производит.
+   какие сущности он производит (`destinations`, `tours`, `tickets`, `hotels`).
+10. Внешние MSP/API серверы подключаются коннекторами `internal/adapter/external`:
+    REST (`GET /health|/destinations|/tours|/tickets|/hotels`) и gRPC (стандартный
+    `grpc.health.v1` + сервис `/gotravel.msp.v1.MSP` с JSON-кодеком). Коннекторы
+    конфигурируются в `integrations.connectors`, проходят тот же sync и отдают
+    данные штатными эндпоинтами; `GET /api/v1/integrations` показывает их состав,
+    `POST /api/v1/integrations/{name}/test` — ping, `POST /api/v1/sync/sources/{name}`
+    — синхронизацию одного источника.
 
 ## Источники
 
@@ -98,10 +116,15 @@ flowchart TB
 | `cruise_msp_server` | msp | не нужен | круизные туры |
 | `excursion_msp_server` | msp | не нужен | экскурсионные туры |
 | `bus_msp_server` | msp | не нужен | автобусные билеты |
+| `countryjson`, `open_countries` | public-api | не нужен | страны и столицы (245 / 250) |
+| 125 региональных MSP (`internal/adapter/regional`) | msp | не нужен | ЖД/авиа/автобусы, туры, 377 отелей с фото (включая 50 новых серверов `extra3.go`) |
+| `rest_demo_msp`, `grpc_demo_msp` | msp (external) | не нужен (для реальных партнёров опционально) | направления, туры, билеты, отели через REST/gRPC |
 
 Подробное описание каждого источника, лимиты и маппинг в БД — в
 [docs/SOURCES.md](SOURCES.md). Реальные публичные API не используют ключи; MSP-агрегаторы
-генерируют предложения локально, чтобы демо работало без интернета.
+генерируют предложения локально, чтобы демо работало без интернета. Внешние
+партнёры подключаются в `integrations.connectors` (REST или gRPC) с опциональным
+API-ключом и попадают в общий каталог через обычную синхронизацию.
 
 Новый источник подключается реализацией интерфейса:
 
@@ -116,7 +139,11 @@ type TicketSource interface {
     FetchTickets(context.Context) ([]model.Ticket, error)
 }
 
-// Необязательно: метаданные для GET /api/v1/sources.
+type HotelSource interface {
+    FetchHotels(context.Context) ([]model.Hotel, error)
+}
+
+// Необязательно: ping для внешних интеграций и метаданные для /sources.
 type SourceDescriber interface {
     Describe() model.SourceInfo
 }

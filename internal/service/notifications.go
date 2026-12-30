@@ -33,15 +33,51 @@ func (s *TicketService) Search(ctx context.Context, q, typ string, p *model.Pagi
 }
 
 // ListFiltered lists tickets using the extended filter set (source, currency,
-// country, carrier, class, Russian-only, sort, ...).
+// country, carrier, class, Russian-only, sort, ...). When an origin ->
+// destination query has no direct tickets, it returns transfer itineraries
+// built from available legs. If direct tickets exist they stay first in their
+// original order and transfer alternatives are appended after them (additive),
+// so existing direct results never change and routes such as Moscow ->
+// Makhachkala also expose train/bus connections next to direct flights.
 func (s *TicketService) ListFiltered(ctx context.Context, f model.TicketFilter, p *model.Pagination) ([]model.Ticket, int, error) {
-	return s.repo.GetTicketsFiltered(ctx, f, p)
+	items, total, err := s.repo.GetTicketsFiltered(ctx, f, p)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !connectionFallbackAllowed(f) {
+		return items, total, nil
+	}
+	journeys, err := s.connections(ctx, f, "departure_asc")
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(journeys) == 0 {
+		return items, total, nil
+	}
+	out, combinedTotal := combineWithConnections(items, total, journeys, p)
+	return out, combinedTotal, nil
 }
 
 // SearchFiltered searches tickets with the extended filter set, keeping the
-// price-first ordering unless f.Sort is set explicitly.
+// price-first ordering unless f.Sort is set explicitly. It has the same
+// origin -> destination transfer fallback as ListFiltered.
 func (s *TicketService) SearchFiltered(ctx context.Context, f model.TicketFilter, p *model.Pagination) ([]model.Ticket, int, error) {
-	return s.repo.SearchTicketsFiltered(ctx, f, p)
+	items, total, err := s.repo.SearchTicketsFiltered(ctx, f, p)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !connectionFallbackAllowed(f) {
+		return items, total, nil
+	}
+	journeys, err := s.connections(ctx, f, "price_asc")
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(journeys) == 0 {
+		return items, total, nil
+	}
+	out, combinedTotal := combineWithConnections(items, total, journeys, p)
+	return out, combinedTotal, nil
 }
 
 func (s *TicketService) Get(ctx context.Context, id uuid.UUID) (*model.Ticket, error) {

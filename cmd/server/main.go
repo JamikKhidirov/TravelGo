@@ -16,8 +16,10 @@ import (
 	_ "github.com/lib/pq"
 	"go-travel/internal/adapter/aggregator"
 	"go-travel/internal/adapter/countriesnow"
+	"go-travel/internal/adapter/countryjson"
 	"go-travel/internal/adapter/mock"
 	"go-travel/internal/adapter/msp2"
+	"go-travel/internal/adapter/opencountries"
 	"go-travel/internal/adapter/regional"
 	scraper "go-travel/internal/adapter/scraper"
 	"go-travel/internal/adapter/transport"
@@ -175,6 +177,8 @@ func main() {
 	scraperSrc := scraper.NewCityAPISource()
 	countriesNowSrc := countriesnow.NewSource()
 	worldBankSrc := worldbank.NewSource()
+	countryJSONSrc := countryjson.NewSource()
+	openCountriesSrc := opencountries.NewSource()
 	flightSrc := transport.NewFlightSource()
 	railSrc := transport.NewRailSource()
 	hotelSrc := aggregator.NewHotelSource()
@@ -185,7 +189,7 @@ func main() {
 	// Real public APIs need no key; synthetic MSP aggregators generate offers
 	// locally so the whole catalog works offline as well.
 	sources := []service.Source{
-		scraperSrc, countriesNowSrc, worldBankSrc,
+		scraperSrc, countriesNowSrc, worldBankSrc, countryJSONSrc, openCountriesSrc,
 		msp2Src, flightSrc, railSrc,
 		hotelSrc, cruiseSrc, excursionSrc, busSrc,
 	}
@@ -196,6 +200,12 @@ func main() {
 	for _, src := range regional.AllSources() {
 		sources = append(sources, src)
 	}
+	// External MSP/API servers over REST and gRPC. The bundled demo servers
+	// speak both protocols so the connectors work out of the box; real
+	// partners are configured in integrations.connectors.
+	externalSources, integrationMetas, stopIntegrations := setupIntegrations(cfg)
+	defer stopIntegrations()
+	sources = append(sources, externalSources...)
 	if cfg.Mock.Enabled {
 		sources = append(sources, mockSrc)
 	}
@@ -227,6 +237,7 @@ func main() {
 	ticketSvc := service.NewTicketService(repo)
 	pushSvc := service.NewPushService(repo)
 	syncSvc := service.NewSyncService(repo, sources...)
+	syncSvc.SetIntegrations(integrationMetas)
 
 	_ = cacheStore
 	_ = eventBroker

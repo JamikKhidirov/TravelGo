@@ -205,9 +205,12 @@ curl -X POST http://localhost:8080/api/v1/tours \
 
 | Метод | Путь | Описание |
 |---|---|---|
-| GET | `/api/v1/sources` | Подключённые источники, их тип, URL и возможности (публичный) |
+| GET | `/api/v1/sources` | Подключённые источники, их тип, URL и возможности (публичный): `destinations`, `tours`, `tickets`, `hotels` |
 | GET | `/api/v1/events` | События (`aggregate`, `aggregate_id`, `limit`) |
+| GET | `/api/v1/integrations` | Настроенные внешние REST/gRPC интеграции (публичный) |
+| POST | `/api/v1/integrations/{name}/test` | Проверить связь с интеграцией (admin) |
 | POST | `/api/v1/sync` | Синхронизация всех источников (admin) |
+| POST | `/api/v1/sync/sources/{name}` | Синхронизация одного источника по имени (admin) |
 | GET | `/api/v1/sync/jobs` | История синхронизаций (admin) |
 
 `GET /api/v1/sources` не требует авторизации и помогает понять, откуда в каталоге
@@ -229,25 +232,29 @@ curl http://localhost:8080/api/v1/sources
       "requires_api_key": false,
       "destinations": true,
       "tours": true,
-      "tickets": false
+      "tickets": false,
+      "hotels": false
     },
     {
-      "name": "bus_msp_server",
+      "name": "ru_hotel_moscow_msp_server",
       "kind": "msp",
-      "description": "Синтетический MSP автобусных билетов между городами. Без ключа, данные генерируются локально.",
+      "description": "Синтетический MSP отелей Москвы: фото, удобства, цены в RUB.",
       "requires_api_key": false,
       "destinations": false,
       "tours": false,
-      "tickets": true
+      "tickets": false,
+      "hotels": true
     }
   ],
-  "meta": { "count": 11 }
+  "meta": { "count": 140 }
 }
 ```
 
 `kind` принимает значения `public-api` (реальный HTTP-источник) и `msp`
-(локальный агрегатор). Полный справочник источников, лимитов и маппинга в БД —
-[docs/SOURCES.md](SOURCES.md).
+(локальный агрегатор или внешний MSP через REST/gRPC). В каталоге 140
+источников (139 без `mock_msp_server`): 5 публичных API, 125 региональных MSP,
+8 базовых MSP и 2 внешние интеграции (`rest_demo_msp`, `grpc_demo_msp`).
+Полный справочник источников, лимитов и маппинга в БД — [docs/SOURCES.md](SOURCES.md).
 
 `POST /api/v1/sync` (и `/api/v1/admin/sync`) требует роль `admin` и возвращает отчёт:
 
@@ -258,13 +265,13 @@ curl http://localhost:8080/api/v1/sources
     "started_at": "2026-12-04T20:58:58Z",
     "finished_at": "2026-12-04T20:58:59Z",
     "duration_ms": 1325,
-    "records": 388,
+    "records": 6000,
     "failed": 0,
     "sources": [
-      {"source": "cityapi_free", "destinations": 97, "tours": 97, "tickets": 0, "records": 194, "failed": 0, "duration_ms": 644},
-      {"source": "countriesnow", "destinations": 242, "tours": 242, "tickets": 0, "records": 484, "failed": 0, "duration_ms": 820},
-      {"source": "worldbank", "destinations": 218, "tours": 218, "tickets": 0, "records": 436, "failed": 0, "duration_ms": 811},
-      {"source": "bus_msp_server", "destinations": 0, "tours": 0, "tickets": 20, "records": 20, "failed": 0, "duration_ms": 2}
+      {"source": "cityapi_free", "destinations": 97, "tours": 97, "tickets": 0, "hotels": 0, "records": 194, "failed": 0, "duration_ms": 644},
+      {"source": "countriesnow", "destinations": 242, "tours": 242, "tickets": 0, "hotels": 0, "records": 484, "failed": 0, "duration_ms": 820},
+      {"source": "ru_hotel_moscow_msp_server", "destinations": 0, "tours": 0, "tickets": 0, "hotels": 18, "records": 18, "failed": 0, "duration_ms": 3},
+      {"source": "grpc_demo_msp", "destinations": 5, "tours": 6, "tickets": 8, "hotels": 6, "records": 25, "failed": 0, "duration_ms": 12}
     ]
   }
 }
@@ -601,7 +608,7 @@ Backend acts as an aggregation layer: tickets are collected from several MSP sou
 |---|---|---|
 | GET | `/api/v1/tickets` | Список билетов (`type`, `origin`, `destination`, `from`, `source`, `currency`, `country`, `origin_country`, `destination_country`, `carrier`, `class`, `q`, `sort`, `lang`) |
 | GET | `/api/v1/tickets/search` | Поиск (`q`, `type` + все фильтры `/tickets`; по умолчанию сортировка по цене) |
-| GET | `/api/v1/tickets/russian` | Билеты, вылетающие/прибывающие в Россию (`Россия`/`Russia`); поддерживает `type`, `q`, `source`, `currency`, `carrier`, `class`, `sort`, `lang` |
+| GET | `/api/v1/tickets/russian` | Билеты, вылетающие/прибывающие в Россию (`Россия`/`Russia`); поддерживает `type`, `origin`, `destination`, `from`, `q`, `source`, `currency`, `country`, `origin_country`, `destination_country`, `carrier`, `class`, `sort`, `lang` |
 | GET | `/api/v1/tickets/{id}` | Билет по ID (необязательный `lang=ru|en`) |
 | GET | `/api/v1/cities/{city}/packages` | Пакеты по городу: destinations + tours + vouchers + tickets (необязательный `lang`) |
 | GET | `/api/v1/translate` | Перевод термина RU↔EN: `text` (обязательно), `to`/`lang` (`ru`/`en`, по умолчанию `en`), `kind` (`city`/`country`/`carrier`/`class`) |
@@ -614,6 +621,51 @@ Backend acts as an aggregation layer: tickets are collected from several MSP sou
 `duration_desc`. `source` — точное имя источника (например,
 `ru_rail_msp_server`, `ru_air_msp_server`, `ru_bus_msp_server`,
 `charter_air_msp_server`, `lowcost_air_msp_server`).
+
+#### Двуязычный поиск
+
+Фильтры `origin`, `destination`, `country`, `origin_country`,
+`destination_country`, `carrier`, `class`, `q`, а также `q`/`country`/`city`
+в `/destinations/search` и `/tours/search` понимают и русские, и английские
+названия: `origin=Moscow` находит билеты, сохранённые как `Москва`, а
+`country=Russia` — записи с `Россия`. Для неизвестных слов используется
+исходное значение, поэтому поведение старых запросов не меняется. То же
+работает для `/cities/{city}/packages` (`Moscow` и `Москва` возвращают одни и
+те же пакеты).
+
+#### Пересадочные варианты (transfer fallback)
+
+Если в запросе `/tickets`, `/tickets/search` или `/tickets/russian` указаны и
+`origin`, и `destination`, API подбирает маршруты из двух плеч через промежуточный
+хаб (время ожидания от 15 минут до 72 часов, валюта плеч совпадает). Ответ
+остаётся массивом билетов в прежнем контракте, плюс аддитивные поля `transfers` и
+`segments` (у обычных прямых билетов они отсутствуют). Если задан `type=train`,
+сначала ищутся полностью поездные варианты, а при их отсутствии — смешанные, где
+хотя бы одно плечо поезд. Без `type` варианты разных видов транспорта чередуются,
+чтобы на первой странице были и поезда, и самолёты/автобусы. Прямые билеты,
+если они есть, всегда идут первыми в прежнем порядке, а пересадочные варианты
+добавляются после них (например, для Москвы → Махачкалы сначала вернутся прямые
+рейсы, затем поезда и смешанные маршруты через Ростов-на-Дону, Грозный и другие
+хабы). `meta.total` учитывает и прямые, и пересадочные варианты.
+
+```json
+{
+  "id": "uuid",
+  "type": "train",
+  "provider": "gotravel_connections",
+  "origin_city": "Москва",
+  "destination_city": "Махачкала",
+  "price": 5200.5,
+  "currency": "RUB",
+  "carrier": "РЖД + РЖД",
+  "number": "КАВ-101 + КАВ-112",
+  "transfers": 1,
+  "segments": [
+    {"ticket_id": "uuid-1", "type": "train", "origin_city": "Москва", "destination_city": "Грозный", "departure_at": "...", "arrival_at": "...", "price": 2600.25, "currency": "RUB", "carrier": "РЖД", "number": "КАВ-101", "class": "купе", "layover_minutes": 0},
+    {"ticket_id": "uuid-2", "type": "train", "origin_city": "Грозный", "destination_city": "Махачкала", "departure_at": "...", "arrival_at": "...", "price": 2600.25, "currency": "RUB", "carrier": "РЖД", "number": "КАВ-112", "class": "купе", "layover_minutes": 95}
+  ]
+}
+```
 
 Каждый билет в ответах содержит дополнительное поле `translations` с двумя
 языками (`ru` и `en`); при `lang=en` или `lang=ru` основные поля
@@ -638,8 +690,13 @@ Backend acts as an aggregation layer: tickets are collected from several MSP sou
 ```bash
 curl "http://localhost:8080/api/v1/tickets?type=flight&origin=Moscow&destination=Istanbul"
 curl "http://localhost:8080/api/v1/tickets?type=train&page=1&page_size=20"
+curl "http://localhost:8080/api/v1/tickets?origin=Moscow&destination=Makhachkala&type=train&lang=en"
+curl "http://localhost:8080/api/v1/tickets?origin=Moscow&destination=Derbent&page_size=10"
+curl "http://localhost:8080/api/v1/tickets/search?origin=Moscow&destination=Makhachkala"
 curl "http://localhost:8080/api/v1/tickets/search?q=Paris"
 curl "http://localhost:8080/api/v1/tickets/russian?page_size=20"
+curl "http://localhost:8080/api/v1/destinations/search?q=Sochi&country=Russia"
+curl "http://localhost:8080/api/v1/tours/search?q=Moscow"
 curl "http://localhost:8080/api/v1/tickets?source=ru_rail_msp_server&currency=RUB&sort=price_asc"
 curl "http://localhost:8080/api/v1/tickets/russian?source=ru_air_msp_server&lang=en&page_size=10"
 curl "http://localhost:8080/api/v1/tickets?country=%D0%A0%D0%BE%D1%81%D1%81%D0%B8%D1%8F&carrier=%D0%A0%D0%96%D0%94"
@@ -652,6 +709,98 @@ curl "http://localhost:8080/api/v1/cities/Moscow/packages?lang=en"
 Типы билетов: `flight`, `train`, `bus`. Ошибки валидации (`from` не RFC3339,
 неизвестный `sort`, `lang` не `ru`/`en`, пустой `text` в `/translate`)
 возвращают `400`.
+
+Каждый билет (включая пересадочные сегменты) дополнительно содержит `image_url`
+и `photos` — галерею изображений маршрута.
+
+### Hotels (отели и фотографии)
+
+20 отельных MSP-серверов (15 российских, 5 международных) и внешние демо-интеграции
+поставляют отели с фотографиями. Все эндпоинты публичные, ответ — стандартный
+конверт `{success, data, meta}`.
+
+| Метод | Путь | Описание |
+|---|---|---|
+| GET | `/api/v1/hotels` | Список и фильтрация отелей |
+| GET | `/api/v1/hotels/search` | Алиас `/api/v1/hotels` |
+| GET | `/api/v1/hotels/{id}` | Отель по UUID |
+| GET | `/api/v1/cities/{city}/hotels` | Отели города (RU/EN название, `limit` до 100) |
+
+Фильтры `/api/v1/hotels`: `city`, `country`, `q` (билингвально RU/EN),
+`source`, `min_stars` (1–5), `min_rating`, `max_price`, `sort`
+(`price_asc`, `price_desc`, `rating_desc`, `stars_desc`; по умолчанию
+`rating_desc`), `page`, `page_size`. Неизвестные значения `sort` игнорируются и
+используется сортировка по умолчанию. `GET /api/v1/cities/{city}/packages`
+дополнительно содержит ключ `hotels`.
+
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "id": "uuid",
+      "name": "Отель «Москва Сити»",
+      "city": "Москва",
+      "country": "Россия",
+      "address": "Москва, ул. Тверская, 7",
+      "stars": 5,
+      "rating": 4.8,
+      "price_per_night": 9800,
+      "currency": "RUB",
+      "description": "...",
+      "image_url": "https://picsum.photos/seed/.../800/600",
+      "photos": ["https://picsum.photos/seed/.../800/600", "..."],
+      "amenities": ["Wi-Fi", "Завтрак", "Спа"],
+      "source": "ru_hotel_moscow_msp_server",
+      "external_id": "ru_hotel_moscow_msp_server:hotel:0"
+    }
+  ],
+  "meta": { "page": 1, "page_size": 20, "total": 18, "total_pages": 1 }
+}
+```
+
+```bash
+curl "http://localhost:8080/api/v1/hotels?city=Москва&min_stars=4&sort=price_asc"
+curl "http://localhost:8080/api/v1/hotels/search?q=Sochi&max_price=15000"
+curl "http://localhost:8080/api/v1/hotels?country=Turkey&min_rating=4.5"
+curl "http://localhost:8080/api/v1/hotels?source=rest_demo_msp"
+curl "http://localhost:8080/api/v1/cities/Moscow/hotels?limit=10"
+```
+
+`image_url` — обложка, `photos` — галерея (у отелей 5 изображений,
+`photos[0] == image_url`).
+
+### Внешние интеграции (REST и gRPC)
+
+| Метод | Путь | Доступ | Описание |
+|---|---|---|---|
+| GET | `/api/v1/integrations` | публичный | Список коннекторов: `name`, `protocol` (`rest`/`grpc`), `url`, `enabled`, `api_key_configured`, `capabilities` |
+| POST | `/api/v1/integrations/{name}/test` | admin | Ping: REST `GET /health` или gRPC `grpc.health.v1.Health/Check` (fallback на каталог) |
+| POST | `/api/v1/sync/sources/{name}` | admin | Синхронизация одного источника по имени (включая внешние интеграции) |
+
+```json
+{
+  "success": true,
+  "data": [
+    {"name": "rest_demo_msp", "protocol": "rest", "url": "http://127.0.0.1:9091", "enabled": true, "api_key_configured": false, "capabilities": ["destinations", "tours", "tickets", "hotels"]},
+    {"name": "grpc_demo_msp", "protocol": "grpc", "url": "127.0.0.1:9090", "enabled": true, "api_key_configured": false, "capabilities": ["destinations", "tours", "tickets", "hotels"]}
+  ],
+  "meta": {"count": 2}
+}
+```
+
+```bash
+curl http://localhost:8080/api/v1/integrations
+curl -X POST http://localhost:8080/api/v1/integrations/grpc_demo_msp/test \
+  -H "Authorization: Bearer <admin-token>"
+curl -X POST http://localhost:8080/api/v1/sync/sources/rest_demo_msp \
+  -H "Authorization: Bearer <admin-token>"
+```
+
+Коды `POST /integrations/{name}/test`: `200` — источник доступен (`{"name":...,"status":"ok"}`),
+`404` — источник не найден, `409` — выключен, `502` — ping не прошёл.
+Конфигурация и контракты REST/gRPC описаны в
+[docs/SOURCES.md](SOURCES.md#внешние-интеграции-rest-и-grpc).
 
 ### Devices и push-уведомления
 

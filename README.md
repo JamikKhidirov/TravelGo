@@ -36,7 +36,7 @@
 
 **GoTravel** — backend-прослойка между клиентами и несколькими travel-источниками: публичными REST API и MSP-агрегаторами. Сервис забирает направления, туры, ваучеры и билеты, нормализует и объединяет данные, хранит их в PostgreSQL и отдаёт клиенту через единый REST API, WebSocket и push-уведомления.
 
-Клиенту не нужно знать про десятки MSP и API: он работает с одним интерфейсом. **Все источники работают без API-ключей** — проект можно поднять и показать без регистраций и платных тарифов.
+Клиенту не нужно знать про десятки MSP и API: он работает с одним интерфейсом. **Все встроенные источники работают без API-ключей** — проект можно поднять и показать без регистраций и платных тарифов. Дополнительно сервис интегрируется со сторонними MSP/API серверами по **REST и gRPC** (с опциональным API-ключом), а в комплекте уже есть два демо-сервера (`rest_demo_msp` и `grpc_demo_msp`), которые проходят полный цикл синхронизации.
 
 ```mermaid
 flowchart LR
@@ -47,6 +47,8 @@ flowchart LR
         A4["mock / msp2 · MSP"]
         A5["flight / rail / bus · MSP"]
         A6["hotel / cruise / excursion · MSP"]
+        A7["125 региональных MSP\nЖД · авиа · отели"]
+        A8["external MSP\nREST / gRPC"]
     end
     A1 --> SYNC["SyncService"]
     A2 --> SYNC
@@ -54,6 +56,8 @@ flowchart LR
     A4 --> SYNC
     A5 --> SYNC
     A6 --> SYNC
+    A7 --> SYNC
+    A8 --> SYNC
     SYNC --> DB[("PostgreSQL")]
     DB --> API["REST API"]
     DB --> WS["WebSocket"]
@@ -66,11 +70,14 @@ flowchart LR
 
 ## Возможности
 
-- **Агрегатор без ключей:** публичные CountriesNow, World Bank и CityAPI + MSP-источники (отели, круизы, экскурсии, транспорт).
-- **Метаданные источников:** `GET /api/v1/sources` показывает, что тянет каждый источник, нужен ли ключ и какие сущности он отдаёт.
+- **Агрегатор без ключей:** публичные CityAPI, CountriesNow, World Bank, CountryJSON и Open Countries + 125 региональных MSP-серверов (ЖД, авиа, автобусы, туры, отели).
+- **Внешние интеграции REST и gRPC:** конфигурируемые коннекторы в `integrations.connectors` (API-ключ опционально), встроенные демо-серверы `rest_demo_msp`/`grpc_demo_msp`, проверка связи `POST /api/v1/integrations/{name}/test`, синхронизация одного источника `POST /api/v1/sync/sources/{name}`.
+- **Отели с фотографиями:** 20 отельных MSP-серверов (15 российских + 5 международных) и демо-интеграции; `GET /api/v1/hotels` с фильтрами, сортировкой и билингвальным поиском; у каждого отеля `image_url`, галерея `photos` и `amenities`.
+- **Фотографии билетов:** каждый билет и сегмент пересадки содержит `image_url` и галерею `photos`.
+- **Метаданные источников:** `GET /api/v1/sources` показывает, что тянет каждый источник, нужен ли ключ и какие сущности он отдаёт (destinations, tours, tickets, hotels).
 - **Направления и туры:** CRUD, поиск, топ, страны, пагинация.
 - **Билеты:** авиа, ЖД и автобусы; фильтры по городу, направлению, типу и дате.
-- **Городские пакеты:** `GET /api/v1/cities/{city}/packages` — направления, туры, ваучеры и билеты по городу.
+- **Городские пакеты:** `GET /api/v1/cities/{city}/packages` — направления, туры, ваучеры, билеты и отели по городу.
 - **Корзина и заказы:** добавление туров, checkout, статусы, отмена.
 - **Оплаты:** создание и подтверждение платежа.
 - **Отзывы и ваучеры:** рейтинг, комментарии, CRUD ваучеров.
@@ -328,9 +335,11 @@ JWT access token (HS256) дополняется одноразовым refresh-�
 | Направления | `/destinations` |
 | Туры | `/tours` |
 | Билеты | `/tickets` |
+| Отели | `/hotels`, `/cities/{city}/hotels` |
 | Городские пакеты | `/cities/{city}/packages` |
 | Источники | `/sources` |
-| Синхронизация | `/sync` |
+| Внешние интеграции | `/integrations` |
+| Синхронизация | `/sync`, `/sync/sources/{name}` |
 | Auth | `/auth` |
 | OAuth2/OIDC | `/oauth`, `/.well-known/openid-configuration` |
 | Корзина | `/cart` |
@@ -433,15 +442,31 @@ curl "http://localhost:8080/api/v1/tickets?type=train&page_size=20"
 curl "http://localhost:8080/api/v1/tickets/russian?page_size=20"
 curl "http://localhost:8080/api/v1/tickets?source=ru_rail_msp_server&currency=RUB&sort=price_asc"
 curl "http://localhost:8080/api/v1/tickets/russian?source=ru_air_msp_server&lang=en&page_size=10"
+curl "http://localhost:8080/api/v1/tickets?origin=Moscow&destination=Makhachkala&lang=en&page_size=20"
+curl "http://localhost:8080/api/v1/tickets?origin=Moscow&destination=Makhachkala&type=train&page_size=10"
+curl "http://localhost:8080/api/v1/tickets?origin=Moscow&destination=Derbent&page_size=10"
+curl "http://localhost:8080/api/v1/destinations/search?q=Sochi&country=Russia"
 curl "http://localhost:8080/api/v1/translate?text=%D0%9C%D0%BE%D1%81%D0%BA%D0%B2%D0%B0&to=en"
 curl "http://localhost:8080/api/v1/cities/Moscow/packages?lang=en"
+
+# Отели с фото, фильтрами и билингвальным поиском
+curl "http://localhost:8080/api/v1/hotels?city=Москва&min_stars=4&sort=price_asc"
+curl "http://localhost:8080/api/v1/hotels/search?q=Sochi&max_price=15000"
+curl "http://localhost:8080/api/v1/hotels?source=intl_hotel_turkey_msp_server"
+curl "http://localhost:8080/api/v1/cities/Moscow/hotels"
+
+# Внешние интеграции REST/gRPC
+curl "http://localhost:8080/api/v1/integrations"
 ```
 
 Каждый билет содержит `translations: {ru: {...}, en: {...}}`; параметр
 `lang=ru|en` локализует основные поля, а без него они остаются как в БД
 (обратная совместимость). Новые фильтры `/tickets`: `source`, `currency`,
 `country`, `origin_country`, `destination_country`, `carrier`, `class`, `q`,
-`sort`. Подробнее — [docs/REST.md](docs/REST.md).
+`sort`. Поиск двуязычный (`Moscow` находит `Москва`), а для маршрутов
+`origin` → `destination` после прямых билетов добавляются пересадочные варианты
+с полями `transfers` и `segments` (поезда, самолёты, автобусы). Подробнее —
+[docs/REST.md](docs/REST.md).
 
 ## Источники, билеты и MSP
 
@@ -454,6 +479,8 @@ MSP-агрегаторы генерируют предложения локал�
 | `cityapi_free` | public API | нет | страны и столицы (`api.cityapi.org`) |
 | `countriesnow` | public API | нет | страны и столицы (`countriesnow.space`) |
 | `worldbank` | public API | нет | страны, столицы, регион, доход (`api.worldbank.org`) |
+| `countryjson` | public API | нет | страны и столицы (`country-json` на jsDelivr CDN) |
+| `open_countries` | public API | нет | страны, столицы, ISO-коды, регионы (`mledoze/countries` на jsDelivr CDN) |
 | `hotel_msp_server` | MSP | нет | гостиничные пакеты |
 | `cruise_msp_server` | MSP | нет | круизы |
 | `excursion_msp_server` | MSP | нет | экскурсионные туры |
@@ -467,10 +494,19 @@ MSP-агрегаторы генерируют предложения локал�
 | `cis_rail_msp_server`, `intl_rail_msp_server`, `intl_bus_msp_server` | MSP | нет | ЖД по СНГ/Европе и международные автобусы |
 | `ru_resort_msp_server`, `ru_golden_ring_msp_server`, `ru_baikal_msp_server`, `ru_altai_msp_server`, `ru_karelia_msp_server`, `ru_caucasus_msp_server` | MSP | нет | туры и ваучеры по России, RUB |
 | Ещё 30 региональных MSP (`ru_rail_south/siberia/ural/northwest/volga/crimea/center/premium`, `ru_air_south/siberia/far_east/northwest/volga`, `ru_bus_south/siberia/center/ural/caucasus/crimea/golden_ring`, `ru_spa`, `ru_cruise_river`, `ru_winter`, `ru_siberia/far_east/ural/volga/northwest/center_tour`, `ru_cis_tour`) | MSP | нет | 584 билета по регионам России, 95 направлений и 208 туров (RUB) |
+| Новые 30 MSP (`ru_rail_caucasus/center_south/volga_south/ural_south/siberia_south/crimea_extra`, `ru_air_caucasus/crimea/center/volga_extra`, `ru_bus_caucasus_extra/volga/center_extra/south_extra/siberia_extra`, `cis_rail_extra`, `intl_rail_extra`, `intl_air_extra`, `intl_bus_extra`, `lowcost_air_extra`, `ru_hotel`, `ru_sanatorium_caucasus`, `ru_children_tour`, `ru_weekend_tour`, `ru_gastrotour`, `ru_eco_tour`, `ru_active_tour`, `ru_culture_tour`, `cis_tour_extra`, `intl_tour_extra`) | MSP | нет | 604 билета (RUB/USD), 110 направлений и 220 туров (RUB) |
+| Новые 15 ЖД MSP (`ru_rail_center/blacksoil/north/volga/south/ural/siberia/fareast/caucasus_extra`, `ru_rail_tourist/express/night`, `cis_rail_extra2`, `intl_rail_extra2`, `eu_rail_extra`) | MSP | нет | 478 ЖД-билетов (RUB/USD), у каждого `image_url` и 3 фото |
+| Новые 15 авиа MSP (`ru_air_center/northwest/south/ural/siberia/fareast/caucasus/crimea/lowcost/regional_extra`, `cis_air_extra`, `intl_air_extra2/asia/middleeast/europe`) | MSP | нет | 472 авиабилета (RUB/USD), у каждого `image_url` и 3 фото |
+| Новые 20 отельных MSP (`ru_hotel_moscow/spb/sochi/crimea/caucasus/golden_ring/volga/ural/siberia/baikal/altai/karelia/kaliningrad/fareast/sanatorium`, `intl_hotel_turkey/uae/europe/asia/egypt`) | MSP | нет | 377 отелей (RUB/USD) с `image_url`, галереей из 5 фото, `amenities`, звёздами и рейтингом |
+| `rest_demo_msp` | MSP (external REST) | нет | направления, туры, билеты и отели (с фото) по REST `http://127.0.0.1:9091` |
+| `grpc_demo_msp` | MSP (external gRPC) | нет | направления, туры, билеты и отели (с фото) по gRPC `127.0.0.1:9090` |
 
-Всего **56 источников** (55 без `mock_msp_server`): 45 региональных MSP-серверов
-дают 884 билета, 135 направлений и 317 туров; полный список — в
-[docs/SOURCES.md](docs/SOURCES.md).
+Всего **140 источников** (139 без `mock_msp_server`): 125 региональных MSP-серверов
+(60 транспортных дают 2210+ билетов, 30 туристических — 245 направлений и 537 туров,
+20 отельных — 377 отелей), 8 базовых MSP, 5 публичных API (CityAPI, CountriesNow,
+World Bank, CountryJSON, Open Countries) и 2 внешние REST/gRPC интеграции. Вместе
+с базовыми MSP и демо-интеграциями в каталоге 2300+ билетов и 389 отелей; полный
+список — в [docs/SOURCES.md](docs/SOURCES.md).
 
 Публичные адаптеры используют общий HTTP-клиент с retry, таймаутами и лимитом
 тела ответа. CountriesNow берёт компактный список столиц (а не тяжёлый
@@ -487,10 +523,36 @@ sync обновляет данные, а не плодит дубликаты. �
 Подробное описание каждого источника, внешних URL, лимитов и маппинга в БД:
 [docs/SOURCES.md](docs/SOURCES.md).
 
-Добавление нового MSP:
+Внешние MSP/API серверы подключаются без кода — секция `integrations` в
+`configs/config.yaml`:
+
+```yaml
+integrations:
+  demo_rest: { enabled: true, addr: 127.0.0.1:9091 }
+  demo_grpc: { enabled: true, addr: 127.0.0.1:9090 }
+  connectors:
+    - name: partner_rest
+      protocol: rest          # rest | grpc
+      url: https://partner.example.com/api/msp
+      api_key: ""             # опционально; env MSP_API_KEY_PARTNER_REST
+      enabled: true
+      capabilities: [destinations, tours, tickets, hotels]
+```
+
+REST-контракт: `GET /health`, `/destinations`, `/tours`, `/tickets`, `/hotels`
+(массив или `{"success":true,"data":[...]}`). gRPC-контракт: стандартный
+`grpc.health.v1.Health/Check` и методы `GetDestinations`, `GetTours`,
+`GetTickets`, `GetHotels` сервиса `/gotravel.msp.v1.MSP` с JSON-кодеком
+(`application/grpc+json`). Переменные окружения: `EXTERNAL_INTEGRATIONS_ENABLED`,
+`MSP_REST_DEMO_ADDR`, `MSP_GRPC_DEMO_ADDR`, `MSP_URL_<NAME>`,
+`MSP_API_KEY_<NAME>`, `MSP_ENABLED_<NAME>`. Подробности и примеры — в
+[docs/SOURCES.md](docs/SOURCES.md#внешние-интеграции-rest-и-grpc).
+
+Добавление нового встроенного MSP:
 
 1. Реализуйте `Name`, `FetchDestinations`, `FetchTours`.
-2. Для билетов дополнительно реализуйте `FetchTickets`.
+2. Для билетов дополнительно реализуйте `FetchTickets`, для отелей — `FetchHotels`
+   и флаг `Hotels: true` в `Describe()`.
 3. Для описания в `/api/v1/sources` реализуйте `Describe() model.SourceInfo`.
 4. Добавьте источник в `service.NewSyncService(...)` в `cmd/server/main.go`.
 
