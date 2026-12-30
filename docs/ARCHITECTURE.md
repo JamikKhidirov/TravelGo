@@ -151,6 +151,48 @@ type SourceDescriber interface {
 
 Достаточно добавить источник в `service.NewSyncService(...)` в `cmd/server/main.go`.
 
+## Избранное, отслеживание цен и календарь
+
+Дополнительные пользовательские фичи не меняют контракты существующих
+эндпоинтов и вынесены в отдельные слои:
+
+| Компонент | Назначение |
+|---|---|
+| `internal/model/features.go` | `Favorite`, `PriceAlert`, `PriceAlertResult`, `PriceAlertRun`, `PriceCalendar`, `PriceCalendarDay` |
+| `internal/repository/features.go` | миграция таблиц `favorites` и `price_alerts`, CRUD, расчёт минимальной цены (`MinTicketPrice`, `MinHotelPrice`), агрегация календаря (`TicketPriceCalendar`) |
+| `internal/service/features.go` | валидация, идемпотентное избранное, нормализация алертов, правила срабатывания, push-уведомления, фоновый воркер `StartPriceAlertWorker`, календарь цен |
+| `internal/handler/features.go` | REST-маршруты `/favorites`, `/price-alerts`, `/tickets/calendar`, `/admin/price-alerts/check` |
+
+```mermaid
+flowchart LR
+    U["User"] -->|Bearer token| H["FeaturesHandler"]
+    H --> S["FeaturesService"]
+    S -->|favorites / alerts| DB[("PostgreSQL")]
+    S -->|min price / calendar| DB
+    S -->|triggered alert| P["PushService"]
+    W["PriceAlertWorker"] -->|every PRICE_ALERT_INTERVAL| S
+    C["GET /tickets/calendar"] --> H
+```
+
+- **Избранное:** уникальность `(user_id, entity_type, entity_id)`, при
+  добавлении проверяется существование сущности; снимки (`name`, `image_url`,
+  `price`, `currency`, `entity`) заполняются при чтении и не хранятся.
+- **Алерты цен:** `kind=ticket` сравнивает минимальную цену билета по маршруту
+  (с опциональным типом транспорта и валютой), `kind=hotel` — минимальную цену
+  отеля в городе (с опциональной страной). `target_price > 0` срабатывает при
+  достижении цели, `target_price = 0` — при любом снижении относительно
+  предыдущей проверки. Повторные уведомления подавляются через
+  `last_notified_price`, а при смене цели/валюты или повторной активации маркер
+  сбрасывается.
+- **Фоновый воркер:** стартует вместе с сервером, первый проход через ~45 секунд
+  (после стартовой синхронизации), далее раз в `PRICE_ALERT_INTERVAL` (по
+  умолчанию `5m`). Админ может запустить проход вручную через
+  `POST /api/v1/admin/price-alerts/check`.
+- **Календарь цен:** публичный `GET /api/v1/tickets/calendar` группирует
+  будущие билеты по UTC-дате и валюте, возвращает `min_price` и `offers` по
+  каждому дню, поддерживает месяц `YYYY-MM` или диапазон `from`/`to` до 62 дней
+  и те же билингвальные фильтры, что и `GET /api/v1/tickets`.
+
 ## Push-уведомления
 
 - Клиент регистрирует FCM/APNs токен через `POST /api/v1/devices/register`.

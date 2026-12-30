@@ -37,7 +37,15 @@ func TestSwaggerSpecIsValidYAML(t *testing.T) {
 		"/api/v1/tickets",
 		"/api/v1/tickets/search",
 		"/api/v1/tickets/russian",
+		"/api/v1/tickets/calendar",
 		"/api/v1/tickets/{id}",
+		"/api/v1/favorites",
+		"/api/v1/favorites/{id}",
+		"/api/v1/favorites/entity/{entity_type}/{entity_id}",
+		"/api/v1/price-alerts",
+		"/api/v1/price-alerts/{id}",
+		"/api/v1/price-alerts/{id}/check",
+		"/api/v1/admin/price-alerts/check",
 		"/api/v1/translate",
 		"/api/v1/hotels",
 		"/api/v1/hotels/search",
@@ -51,7 +59,7 @@ func TestSwaggerSpecIsValidYAML(t *testing.T) {
 			t.Fatalf("missing path %s", p)
 		}
 	}
-	for _, schema := range []string{"UserDevice:", "TicketTranslation:", "TranslateResult:", "TranslateBulkRequest:", "Hotel:", "IntegrationInfo:"} {
+	for _, schema := range []string{"UserDevice:", "TicketTranslation:", "TranslateResult:", "TranslateBulkRequest:", "Hotel:", "IntegrationInfo:", "Favorite:", "PriceAlert:", "PriceAlertResult:", "PriceAlertRun:", "PriceCalendar:", "PriceCalendarDay:"} {
 		if !strings.Contains(swaggerSpec, schema) {
 			t.Fatalf("missing %s schema", schema)
 		}

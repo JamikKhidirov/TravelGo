@@ -802,6 +802,158 @@ curl -X POST http://localhost:8080/api/v1/sync/sources/rest_demo_msp \
 Конфигурация и контракты REST/gRPC описаны в
 [docs/SOURCES.md](SOURCES.md#внешние-интеграции-rest-и-grpc).
 
+### Календарь низких цен
+
+Публичный эндпоинт возвращает минимальную цену билета по каждому дню вылета.
+Данные группируются по UTC-дате и валюте; поддерживаются те же фильтры, что и у
+`GET /api/v1/tickets` (`type`, `origin`, `destination`, `source`, `currency`,
+`country`, `origin_country`, `destination_country`, `carrier`, `class`, `q`), с
+билингвальным поиском городов и стран.
+
+| Метод | Путь | Доступ | Описание |
+|---|---|---|---|
+| GET | `/api/v1/tickets/calendar` | публичный | Минимальная цена по дням за месяц или диапазон дат |
+
+Параметры периода:
+
+- `month=YYYY-MM` — месяц (по умолчанию текущий месяц); игнорируется, если заданы `from`/`to`;
+- `from` и `to` — пара дат `YYYY-MM-DD` (включительно), обязательны вместе, диапазон не более 62 дней.
+
+```bash
+curl "http://localhost:8080/api/v1/tickets/calendar?month=2027-01&currency=RUB"
+curl "http://localhost:8080/api/v1/tickets/calendar?from=2027-01-01&to=2027-01-07&origin=Moscow&destination=Sochi&type=flight"
+```
+
+Пример ответа:
+
+```json
+{
+  "success": true,
+  "data": {
+    "origin": "Moscow",
+    "destination": "Sochi",
+    "month": "2027-01",
+    "from": "2027-01-01",
+    "to": "2027-01-31",
+    "currency": "RUB",
+    "days": [
+      { "date": "2027-01-03", "min_price": 272.31, "currency": "RUB", "offers": 141 }
+    ],
+    "total_offers": 1042,
+    "cheapest": { "date": "2027-01-03", "min_price": 272.31, "currency": "RUB", "offers": 141 }
+  }
+}
+```
+
+Если в выборке несколько валют, поле `cheapest` не заполняется. Некорректный
+`month`/`from`/`to`, неизвестный `type` или `sort` возвращают `400`.
+
+### Избранное
+
+Все эндпоинты требуют Bearer-токен. Поддерживаются сущности `ticket`, `hotel`,
+`tour`, `destination`. Добавление идемпотентно: `201` — создано, `200` — уже в
+избранном. В ответе есть снимки каталога: `name`, `image_url`, `price`,
+`currency` и `entity` (полный объект сущности).
+
+| Метод | Путь | Описание |
+|---|---|---|
+| GET | `/api/v1/favorites` | Список избранного (фильтр `entity_type`) |
+| POST | `/api/v1/favorites` | Добавить `{entity_type, entity_id}` |
+| DELETE | `/api/v1/favorites/{id}` | Удалить по ID записи избранного |
+| DELETE | `/api/v1/favorites/entity/{entity_type}/{entity_id}` | Удалить по типу и ID сущности |
+
+```bash
+curl -X POST http://localhost:8080/api/v1/favorites \
+  -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
+  -d '{"entity_type":"hotel","entity_id":"<hotel-uuid>"}'
+
+curl "http://localhost:8080/api/v1/favorites?entity_type=hotel" \
+  -H "Authorization: Bearer $TOKEN"
+
+curl -X DELETE "http://localhost:8080/api/v1/favorites/entity/hotel/<hotel-uuid>" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Пример элемента списка:
+
+```json
+{
+  "id": "uuid",
+  "user_id": "uuid",
+  "entity_type": "hotel",
+  "entity_id": "uuid",
+  "created_at": "2026-12-30T12:00:00Z",
+  "name": "Отель «Москва Сити»",
+  "image_url": "https://picsum.photos/seed/.../800/600",
+  "price": 9800,
+  "currency": "RUB",
+  "entity": { "id": "uuid", "photos": ["...", "..."] }
+}
+```
+
+Ошибки: `400` — неверный `entity_type`/UUID, `401` — нет авторизации,
+`404` — сущность или запись избранного не найдена.
+
+### Отслеживание цен (price alerts)
+
+Пользователь создаёт алерт на маршрут (`kind=ticket`) или город отелей
+(`kind=hotel`). Сервер хранит текущую минимальную цену и при достижении
+`target_price` (или любом снижении, если `target_price=0`) отправляет push
+через `PushService`. Фоновый воркер проверяет активные алерты раз в
+`PRICE_ALERT_INTERVAL` (по умолчанию `5m`, первый проход через ~45 секунд после
+старта). Все эндпоинты требуют Bearer-токен.
+
+| Метод | Путь | Описание |
+|---|---|---|
+| GET | `/api/v1/price-alerts` | Список алертов (фильтр `kind=ticket|hotel`) |
+| POST | `/api/v1/price-alerts` | Создать алерт (текущая минимальная цена сохраняется как baseline) |
+| GET | `/api/v1/price-alerts/{id}` | Получить алерт |
+| PATCH | `/api/v1/price-alerts/{id}` | Изменить `active`, `target_price`, `currency` |
+| DELETE | `/api/v1/price-alerts/{id}` | Удалить алерт |
+| POST | `/api/v1/price-alerts/{id}/check` | Проверить алерт сразу (с push при срабатывании) |
+| POST | `/api/v1/admin/price-alerts/check` | Admin: проверить все активные алерты, вернуть сводку |
+
+```bash
+curl -X POST http://localhost:8080/api/v1/price-alerts \
+  -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
+  -d '{"kind":"ticket","origin_city":"Moscow","destination_city":"Sochi","type":"flight","currency":"RUB","target_price":5000}'
+
+curl -X POST http://localhost:8080/api/v1/price-alerts \
+  -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
+  -d '{"kind":"hotel","city":"Moscow","country":"Russia","currency":"RUB","target_price":0}'
+
+curl -X PATCH http://localhost:8080/api/v1/price-alerts/<alert-uuid> \
+  -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
+  -d '{"active":true,"target_price":4500}'
+
+curl -X POST http://localhost:8080/api/v1/price-alerts/<alert-uuid>/check \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Поля алерта: `kind` (`ticket`/`hotel`), `origin_city`, `destination_city`,
+`city`, `country`, `type` (`flight`/`train`/`bus`), `currency` (по умолчанию
+`RUB`), `target_price` (>= 0), `active`, `last_price`, `last_checked_at`,
+`last_notified_at`, `last_notified_price`. Ответ проверки:
+
+```json
+{
+  "success": true,
+  "data": {
+    "alert": { "id": "uuid", "kind": "ticket", "last_price": 2213.82, "currency": "RUB" },
+    "current_price": 2213.82,
+    "triggered": true,
+    "notified": true,
+    "message": "target price reached"
+  }
+}
+```
+
+Ошибки: `400` — ошибка валидации, `401` — нет авторизации, `403` — админский
+эндпоинт вызван не админом, `404` — алерт не найден или принадлежит другому
+пользователю. При изменении `target_price`/`currency` или повторной активации
+алерта маркер уведомления сбрасывается, чтобы новое условие могло сработать
+снова.
+
 ### Devices и push-уведомления
 
 Регистрация устройства iOS/Android (FCM/APNs token):
@@ -854,6 +1006,7 @@ curl -X POST http://localhost:8080/api/v1/admin/push \
 | POST | `/api/v1/admin/vouchers` | Создать ваучер |
 | POST | `/api/v1/admin/tickets` | Создать билет |
 | POST | `/api/v1/admin/push` | Отправить push |
+| POST | `/api/v1/admin/price-alerts/check` | Проверить все активные алерты цен |
 | POST | `/api/v1/admin/sync` | Запустить синхронизацию |
 | GET | `/api/v1/admin/sync-jobs` | История синхронизаций |
 | GET | `/api/v1/admin/security/events` | Глобальный аудит с фильтрами |

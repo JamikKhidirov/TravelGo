@@ -265,7 +265,7 @@ chmod +x go-travel-server-linux-amd64
 .\go-travel-server-windows-amd64.exe -config .\configs\config.yaml
 ```
 
-Бинарники публикуются в GitHub Releases при пуше тега `v*`.
+Бинарники публикуются в GitHub Releases автоматически на каждый push в `master`/`main` (версия `v1.6.0-build.<номер_запуска>`), на тег `v*` и при ручном запуске workflow `Release`. К релизу прикладываются Windows `.exe`, Linux-бинарник, `checksums.txt` и полное описание `RELEASE_NOTES.md`. Проверить версию запущенного бинарника можно через `GET /version` и `GET /health` (`version`, `commit`, `build_date`).
 
 ## 11. Systemd (опционально)
 

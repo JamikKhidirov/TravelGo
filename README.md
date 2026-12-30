@@ -68,15 +68,41 @@ flowchart LR
     PUSH --> ANDROID["Android"]
 ```
 
+## Метрики проекта
+
+Актуальные значения после полной синхронизации каталога (проверено на живом стенде):
+
+| Метрика | Значение |
+|---|---|
+| Всего источников | **140** (5 public API + 135 MSP) |
+| Источников без API-ключей | **140** |
+| Региональных MSP-серверов | **125** (ЖД, авиа, автобусы, туры, отели) |
+| Источников с отелями | **22** |
+| Источников с билетами | **86** |
+| Внешние интеграции | **3** (`rest_demo_msp`, `grpc_demo_msp`, `partner_rest`) |
+| Направления | **1 356** |
+| Туры | **1 681** |
+| Билеты | **2 567** |
+| Отели | **389** |
+| Фото у билетов / сегментов | **3** на запись (`image_url` + `photos`) |
+| Фото у отелей | **5** на запись (`image_url` + `photos`) |
+| Языки каталога | RU / EN (`translations`, `lang=ru|en`, двуязычный поиск) |
+| Базы данных | PostgreSQL 16 + Redis 7 |
+| Realtime | WebSocket `/ws`, `/ws/events` |
+| Документация | Swagger UI, OpenAPI 3.0 YAML, Postman, 7 markdown-документов |
+
 ## Возможности
 
 - **Агрегатор без ключей:** публичные CityAPI, CountriesNow, World Bank, CountryJSON и Open Countries + 125 региональных MSP-серверов (ЖД, авиа, автобусы, туры, отели).
 - **Внешние интеграции REST и gRPC:** конфигурируемые коннекторы в `integrations.connectors` (API-ключ опционально), встроенные демо-серверы `rest_demo_msp`/`grpc_demo_msp`, проверка связи `POST /api/v1/integrations/{name}/test`, синхронизация одного источника `POST /api/v1/sync/sources/{name}`.
 - **Отели с фотографиями:** 20 отельных MSP-серверов (15 российских + 5 международных) и демо-интеграции; `GET /api/v1/hotels` с фильтрами, сортировкой и билингвальным поиском; у каждого отеля `image_url`, галерея `photos` и `amenities`.
 - **Фотографии билетов:** каждый билет и сегмент пересадки содержит `image_url` и галерею `photos`.
+- **Избранное:** `GET/POST /api/v1/favorites`, `DELETE /api/v1/favorites/{id}`, `DELETE /api/v1/favorites/entity/{entity_type}/{entity_id}` для билетов, отелей, туров и направлений; в ответе — снимки каталога (`name`, `image_url`, `price`, `currency`, `entity`).
+- **Отслеживание цен:** `GET/POST /api/v1/price-alerts`, `GET/PATCH/DELETE /api/v1/price-alerts/{id}`, `POST /api/v1/price-alerts/{id}/check`, `POST /api/v1/admin/price-alerts/check`; push при достижении цели или снижении цены и фоновый воркер (`PRICE_ALERT_INTERVAL`, по умолчанию 5 минут).
+- **Календарь низких цен:** `GET /api/v1/tickets/calendar?month=YYYY-MM` или `from`/`to` (до 62 дней) — минимальная цена по дням вылета с билингвальными фильтрами.
 - **Метаданные источников:** `GET /api/v1/sources` показывает, что тянет каждый источник, нужен ли ключ и какие сущности он отдаёт (destinations, tours, tickets, hotels).
 - **Направления и туры:** CRUD, поиск, топ, страны, пагинация.
-- **Билеты:** авиа, ЖД и автобусы; фильтры по городу, направлению, типу и дате.
+- **Билеты:** авиа, ЖД и автобусы; фильтры по городу, направлению, типу, дате, источнику, валюте, стране, перевозчику, классу и свободный поиск; RU/EN переводы и пересадочные маршруты.
 - **Городские пакеты:** `GET /api/v1/cities/{city}/packages` — направления, туры, ваучеры, билеты и отели по городу.
 - **Корзина и заказы:** добавление туров, checkout, статусы, отмена.
 - **Оплаты:** создание и подтверждение платежа.
@@ -335,8 +361,11 @@ JWT access token (HS256) дополняется одноразовым refresh-�
 | Направления | `/destinations` |
 | Туры | `/tours` |
 | Билеты | `/tickets` |
+| Календарь низких цен | `/tickets/calendar` |
 | Отели | `/hotels`, `/cities/{city}/hotels` |
 | Городские пакеты | `/cities/{city}/packages` |
+| Избранное | `/favorites` |
+| Отслеживание цен | `/price-alerts` |
 | Источники | `/sources` |
 | Внешние интеграции | `/integrations` |
 | Синхронизация | `/sync`, `/sync/sources/{name}` |
@@ -457,6 +486,24 @@ curl "http://localhost:8080/api/v1/cities/Moscow/hotels"
 
 # Внешние интеграции REST/gRPC
 curl "http://localhost:8080/api/v1/integrations"
+
+# Календарь низких цен (месяц или диапазон дат)
+curl "http://localhost:8080/api/v1/tickets/calendar?month=2027-01&currency=RUB"
+curl "http://localhost:8080/api/v1/tickets/calendar?from=2027-01-01&to=2027-01-07&origin=Moscow&destination=Sochi"
+
+# Избранное (нужен Bearer-токен)
+curl -X POST http://localhost:8080/api/v1/favorites \
+  -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
+  -d '{"entity_type":"hotel","entity_id":"<hotel-uuid>"}'
+curl http://localhost:8080/api/v1/favorites -H "Authorization: Bearer $TOKEN"
+curl -X DELETE http://localhost:8080/api/v1/favorites/entity/hotel/<hotel-uuid> -H "Authorization: Bearer $TOKEN"
+
+# Отслеживание цен (нужен Bearer-токен)
+curl -X POST http://localhost:8080/api/v1/price-alerts \
+  -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
+  -d '{"kind":"ticket","origin_city":"Moscow","destination_city":"Sochi","type":"flight","currency":"RUB","target_price":5000}'
+curl http://localhost:8080/api/v1/price-alerts -H "Authorization: Bearer $TOKEN"
+curl -X POST http://localhost:8080/api/v1/price-alerts/<alert-uuid>/check -H "Authorization: Bearer $TOKEN"
 ```
 
 Каждый билет содержит `translations: {ru: {...}, en: {...}}`; параметр
@@ -579,6 +626,28 @@ ws.onmessage = (event) => {
 
 Подробнее: [docs/WEBSOCKET.md](docs/WEBSOCKET.md).
 
+## Медиа и скриншоты
+
+### Интерфейсы
+
+| Landing | Swagger UI | Admin panel |
+|---|---|---|
+| <img src="docs/images/landing.png" alt="GoTravel landing" width="280" /> | <img src="docs/images/swagger-ui.png" alt="Swagger UI" width="280" /> | <img src="docs/images/admin-panel.png" alt="Admin panel" width="280" /> |
+
+### Примеры фотографий из каталога
+
+Каждый отель отдаёт галерею из 5 фото (`image_url` = `photos[0]`):
+
+| Фото 1 | Фото 2 | Фото 3 | Фото 4 | Фото 5 |
+|---|---|---|---|---|
+| <img src="https://picsum.photos/seed/intl_hotel_uae_msp_server-8-1/800/600" alt="Hotel photo 1" width="150" /> | <img src="https://picsum.photos/seed/intl_hotel_uae_msp_server-8-2/800/600" alt="Hotel photo 2" width="150" /> | <img src="https://picsum.photos/seed/intl_hotel_uae_msp_server-8-3/800/600" alt="Hotel photo 3" width="150" /> | <img src="https://picsum.photos/seed/intl_hotel_uae_msp_server-8-4/800/600" alt="Hotel photo 4" width="150" /> | <img src="https://picsum.photos/seed/intl_hotel_uae_msp_server-8-5/800/600" alt="Hotel photo 5" width="150" /> |
+
+Каждый билет (и каждый сегмент пересадки) отдаёт галерею из 3 фото:
+
+| Фото 1 | Фото 2 | Фото 3 |
+|---|---|---|
+| <img src="https://picsum.photos/seed/gotravel-e2dc4b10-72d1-4d4d-a56b-0a1561be5194-1/800/600" alt="Ticket photo 1" width="220" /> | <img src="https://picsum.photos/seed/gotravel-e2dc4b10-72d1-4d4d-a56b-0a1561be5194-2/800/600" alt="Ticket photo 2" width="220" /> | <img src="https://picsum.photos/seed/gotravel-e2dc4b10-72d1-4d4d-a56b-0a1561be5194-3/800/600" alt="Ticket photo 3" width="220" /> |
+
 ## Push-уведомления
 
 1. Мобильное приложение получает FCM/APNs токен.
@@ -644,46 +713,50 @@ docker compose up -d --build
 
 ## Релизы
 
-Релиз создаётся автоматически при пуше тега `v*`:
+GitHub Actions создаёт новый релиз с Windows `.exe` **на каждый push в `master`/`main`, на тег `v*` и при ручном запуске `workflow_dispatch`**:
 
-```bash
-git tag v1.6.0
-git push origin v1.6.0
-```
+- для ветки — версия `v1.6.0-build.<номер_запуска>`;
+- для тега — версия тега (например, `v1.6.0`).
 
-GitHub Actions соберёт и приложит к релизу:
+К каждому релизу прикладываются:
 
-- `go-travel-server-windows-amd64.exe`
-- `go-travel-server-linux-amd64`
-- `checksums.txt`
+- `go-travel-server-windows-amd64.exe` — готовый сервер для Windows x64;
+- `go-travel-server-linux-amd64` — бинарник для Linux x64;
+- `checksums.txt` — SHA-256 контрольные суммы;
+- `RELEASE_NOTES.md` — полное описание релиза (фичи, API, источники, метрики, инструкции запуска, checksums).
+
+Шаблон полного описания релиза: [.github/release-notes.md](.github/release-notes.md).
 
 Скачать последний `.exe`:
 
 [![Download Windows EXE](https://img.shields.io/badge/Download-Windows%20EXE-0078D4?logo=windows&logoColor=white)](https://github.com/JamikKhidirov/TravelGo/releases/latest/download/go-travel-server-windows-amd64.exe)
 
-Локальная сборка:
+Локальная сборка Windows `.exe` с версией, коммитом и датой сборки:
 
-```bash
-go build -trimpath -ldflags "-s -w" -o dist/go-travel-server-windows-amd64.exe ./cmd/server
+```powershell
+go build -trimpath -ldflags "-s -w -X main.Version=1.6.0 -X main.Commit=$(git rev-parse --short HEAD) -X main.BuildDate=$(Get-Date -Format o)" -o dist/go-travel-server-windows-amd64.exe ./cmd/server
 ```
+
+Проверить версию бинарника после запуска: `GET /version` и `GET /health` (поля `version`, `commit`, `build_date`).
 
 ## Структура проекта
 
 ```text
-cmd/server/                 точка входа, Swagger UI, WebSocket, admin panel
+cmd/server/                 точка входа, версия сборки, Swagger UI, WebSocket, admin panel
 internal/adapter/           публичные API (countriesnow, worldbank, cityapi) и MSP-агрегаторы
-internal/handler/           REST, WebSocket, push, admin
-internal/service/           бизнес-логика и синхронизация
-internal/repository/        PostgreSQL, upsert, пагинация
-internal/model/             доменные модели
+internal/handler/           REST, WebSocket, push, admin, features (favorites/alerts/calendar)
+internal/service/           бизнес-логика, синхронизация, избранное, алерты цен, календарь
+internal/repository/        PostgreSQL, upsert, пагинация, favorites/price_alerts
+internal/model/             доменные модели (включая Favorite, PriceAlert, PriceCalendar)
 internal/security/          JWT, PKCE, TOTP (replay-safe), WebAuthn, device fingerprint
 internal/middleware/        auth, RBAC/ABAC, rate limit, request ID, security headers
 configs/                    конфигурация
 api/swagger/                OpenAPI YAML
-docs/                       REST, WebSocket, источники, архитектура, VPS
-postman/                    Postman collection
-scripts/                    Wi-Fi доступ и автозапуск (enable-lan, start-stack, install-autostart)
-.github/workflows/          CI и Release
+docs/                       REST, WebSocket, источники, архитектура, VPS, скриншоты (docs/images)
+postman/                    Postman collection (включая Favorites, Price Alerts, Calendar)
+scripts/                    Wi-Fi доступ, автозапуск, smoke-проверка API (smoke.ps1)
+.github/workflows/          CI (тесты, сборка, Docker, exe-артефакт) и Release (релиз .exe)
+.github/release-notes.md    шаблон полного описания релиза
 ```
 
 ## Проверка
@@ -694,14 +767,22 @@ go vet ./...
 go test ./...
 curl http://localhost:8080/health
 curl http://localhost:8080/api/v1/sources
-curl -X POST http://localhost:8080/api/v1/admin/sync -H "Authorization: Bearer $ADMIN_TOKEN"
 curl "http://localhost:8080/api/v1/tickets?page_size=5"
+curl "http://localhost:8080/api/v1/hotels?page_size=5"
+curl "http://localhost:8080/api/v1/tickets/calendar?month=2027-01&currency=RUB"
+curl -X POST http://localhost:8080/api/v1/admin/sync -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
+Полная smoke-проверка всех ключевых групп API (включая фотографии, календарь, избранное и алерты цен):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\smoke.ps1
 ```
 
 ## CI/CD
 
-- **CI** — сборка, `go vet`, тесты и Docker build на каждый push/PR.
-- **Release** — по тегу `v*` собираются Windows `.exe`, Linux-бинарник и checksums, затем публикуется GitHub Release.
+- **CI** (`ci.yml`) — на каждый push/PR: проверка `gofmt`, `go vet`, `go test`, `go build`, сборка Windows `.exe` и загрузка артефакта, Docker build образа.
+- **Release** (`release.yml`) — на каждый push в `master`/`main`, тег `v*` и `workflow_dispatch`: тесты, сборка Windows `.exe` и Linux-бинарника с версией/коммитом/датой, SHA-256 checksums, генерация полного `RELEASE_NOTES.md` и публикация GitHub Release.
 
 <div align="center">
 

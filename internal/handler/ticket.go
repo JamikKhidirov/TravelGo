@@ -40,6 +40,13 @@ func (h *TicketHandler) RegisterRoutes(r *gin.RouterGroup) {
 // (source, currency, country, origin_country, destination_country, carrier,
 // class, q, sort, lang) are optional and ignored when empty.
 func parseTicketFilter(c *gin.Context) (model.TicketFilter, string, error) {
+	return parseTicketFilterWithFrom(c, true)
+}
+
+// parseTicketFilterWithFrom is the shared parser. Ticket listings treat
+// `from` as an RFC3339 departure timestamp; the price calendar uses `from` as
+// a YYYY-MM-DD range boundary, so it disables the RFC3339 parsing.
+func parseTicketFilterWithFrom(c *gin.Context, parseFrom bool) (model.TicketFilter, string, error) {
 	f := model.TicketFilter{
 		Type:               c.Query("type"),
 		Origin:             c.Query("origin"),
@@ -54,7 +61,7 @@ func parseTicketFilter(c *gin.Context) (model.TicketFilter, string, error) {
 		Query:              c.Query("q"),
 		Sort:               strings.ToLower(strings.TrimSpace(c.Query("sort"))),
 	}
-	if v := c.Query("from"); v != "" {
+	if v := c.Query("from"); parseFrom && v != "" {
 		t, err := time.Parse(time.RFC3339, v)
 		if err != nil {
 			return f, "", errInvalidFrom

@@ -165,6 +165,10 @@ func main() {
 		slog.Error("failed to migrate extra", "err", err)
 		os.Exit(1)
 	}
+	if err := repo.MigrateFeatures(context.Background()); err != nil {
+		slog.Error("failed to migrate features", "err", err)
+		os.Exit(1)
+	}
 
 	cacheStore := cache.New(cfg.Redis.Addr, cfg.Redis.Password, cfg.Redis.DB)
 	defer cacheStore.Close()
@@ -236,6 +240,7 @@ func main() {
 	voucherSvc := service.NewVoucherService(repo)
 	ticketSvc := service.NewTicketService(repo)
 	pushSvc := service.NewPushService(repo)
+	featuresSvc := service.NewFeaturesService(repo, pushSvc)
 	syncSvc := service.NewSyncService(repo, sources...)
 	syncSvc.SetIntegrations(integrationMetas)
 
@@ -251,6 +256,7 @@ func main() {
 	voucherH := handler.NewVoucherHandler(voucherSvc)
 	ticketH := handler.NewTicketHandler(ticketSvc, travelSvc, voucherSvc)
 	pushH := handler.NewPushHandler(pushSvc)
+	featuresH := handler.NewFeaturesHandler(featuresSvc)
 	adminH := handler.NewAdminHandler(repo, syncSvc, travelSvc, voucherSvc, ticketSvc)
 
 	r := gin.New()
@@ -307,16 +313,18 @@ func main() {
 			code = http.StatusServiceUnavailable
 		}
 		c.JSON(code, gin.H{"success": dbStatus == "ok", "data": gin.H{
-			"status":  status,
-			"db":      dbStatus,
-			"version": "1.6.0",
-			"env":     cfg.App.Env,
-			"uptime":  time.Since(startedAt).Round(time.Second).String(),
+			"status":     status,
+			"db":         dbStatus,
+			"version":    Version,
+			"commit":     Commit,
+			"build_date": BuildDate,
+			"env":        cfg.App.Env,
+			"uptime":     time.Since(startedAt).Round(time.Second).String(),
 		}})
 	})
 	r.GET("/version", func(c *gin.Context) {
 		c.JSON(200, gin.H{"success": true, "data": gin.H{
-			"name": "GoTravel API", "version": "1.6.0", "env": cfg.App.Env,
+			"name": "GoTravel API", "version": Version, "commit": Commit, "build_date": BuildDate, "env": cfg.App.Env,
 		}})
 	})
 
@@ -329,6 +337,7 @@ func main() {
 	paymentH.RegisterRoutes(api)
 	reviewH.RegisterRoutes(api)
 	voucherH.RegisterRoutes(api)
+	featuresH.RegisterRoutes(api, authMW)
 	ticketH.RegisterRoutes(api)
 	pushH.RegisterRoutes(api, authMW)
 	adminH.RegisterRoutes(api, authMW.RequireRoles("admin"))
@@ -354,6 +363,16 @@ func main() {
 		)
 	}
 
+	// Price alerts: evaluates active user alerts and sends push notifications
+	// when a target price is reached or the price drops.
+	alertInterval := 5 * time.Minute
+	if v := os.Getenv("PRICE_ALERT_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			alertInterval = d
+		}
+	}
+	go service.StartPriceAlertWorker(appCtx, featuresSvc, alertInterval)
+
 	wsHub := handler.NewWSHub()
 	go wsHub.Run()
 	r.GET("/ws", func(c *gin.Context) {
@@ -373,7 +392,7 @@ func main() {
 	go func() {
 		port := strconv.Itoa(cfg.App.Port)
 		slog.Info("================================================")
-		slog.Info("GoTravel API started", "env", cfg.App.Env, "version", "1.6.0")
+		slog.Info("GoTravel API started", "env", cfg.App.Env, "version", Version, "commit", Commit, "build_date", BuildDate)
 		slog.Info("Listen:    " + srv.Addr)
 		slog.Info("REST API:  http://localhost:" + port)
 		for _, u := range lanURLs(cfg.App.Port) {

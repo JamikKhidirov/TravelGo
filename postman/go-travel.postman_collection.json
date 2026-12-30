@@ -2,7 +2,7 @@
   "info": {
     "name": "GoTravel API",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Complete GoTravel API collection: health, destinations, tours, events, sync (all / single source), auth (JWT + refresh, MFA/TOTP, WebAuthn passkeys, sessions/devices), OAuth2/OIDC with PKCE, cart, orders, payments, reviews, vouchers, tickets (RU/EN, transfers, photos), hotels (photos, filters, bilingual search), external REST/gRPC integrations, push, RBAC/ABAC and admin."
+    "description": "Complete GoTravel API collection: health, destinations, tours, events, sync (all / single source), auth (JWT + refresh, MFA/TOTP, WebAuthn passkeys, sessions/devices), OAuth2/OIDC with PKCE, cart, orders, payments, reviews, vouchers, tickets (RU/EN, transfers, photos, price calendar), hotels (photos, filters, bilingual search), favorites, price alerts with push checks, external REST/gRPC integrations, push, RBAC/ABAC and admin."
   },
   "variable": [
     {
@@ -127,6 +127,14 @@
     },
     {
       "key": "hotelId",
+      "value": ""
+    },
+    {
+      "key": "favoriteId",
+      "value": ""
+    },
+    {
+      "key": "priceAlertId",
       "value": ""
     }
   ],
@@ -2342,6 +2350,22 @@
           }
         },
         {
+          "name": "Price Calendar (month)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets/calendar?origin=Moscow&destination=Sochi&month=2027-01",
+            "description": "Cheapest ticket price per departure day for a month. Bilingual origin/destination filters; month defaults to the current month."
+          }
+        },
+        {
+          "name": "Price Calendar (range)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/tickets/calendar?origin=Moscow&destination=Sochi&from=2027-01-01&to=2027-01-31&type=flight&currency=RUB",
+            "description": "Cheapest ticket price per day for an explicit inclusive from/to range (up to 62 days)."
+          }
+        },
+        {
           "name": "External gRPC MSP Tickets",
           "request": {
             "method": "GET",
@@ -2432,6 +2456,294 @@
             "method": "GET",
             "url": "{{baseUrl}}/api/v1/hotels/{{hotelId}}",
             "description": "Get hotel by UUID."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Favorites",
+      "item": [
+        {
+          "name": "List",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/favorites",
+            "description": "Current user favorites with additive snapshot fields (name, image_url, price, currency, entity).",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}"
+              }
+            ]
+          }
+        },
+        {
+          "name": "List hotels only",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/favorites?entity_type=hotel",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}"
+              }
+            ]
+          }
+        },
+        {
+          "name": "Add hotel",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/favorites",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"entity_type\": \"hotel\",\n  \"entity_id\": \"{{hotelId}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Add ticket",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/favorites",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"entity_type\": \"ticket\",\n  \"entity_id\": \"{{ticketId}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Delete by favorite ID",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/api/v1/favorites/{{favoriteId}}",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}"
+              }
+            ]
+          }
+        },
+        {
+          "name": "Delete by entity",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/api/v1/favorites/entity/hotel/{{hotelId}}",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Price Alerts",
+      "item": [
+        {
+          "name": "List",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/price-alerts",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}"
+              }
+            ]
+          }
+        },
+        {
+          "name": "Create ticket alert",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/price-alerts",
+            "description": "target_price > 0 triggers when the minimum price reaches the target; target_price = 0 triggers on any price drop. Bilingual origin/destination matching.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"ticket\",\n  \"origin_city\": \"Moscow\",\n  \"destination_city\": \"Sochi\",\n  \"type\": \"flight\",\n  \"currency\": \"RUB\",\n  \"target_price\": 5000\n}"
+            }
+          }
+        },
+        {
+          "name": "Create hotel alert",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/price-alerts",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"hotel\",\n  \"city\": \"Moscow\",\n  \"currency\": \"RUB\",\n  \"target_price\": 5000\n}"
+            }
+          }
+        },
+        {
+          "name": "Get",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/price-alerts/{{priceAlertId}}",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}"
+              }
+            ]
+          }
+        },
+        {
+          "name": "Update",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/api/v1/price-alerts/{{priceAlertId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"active\": true,\n  \"target_price\": 4500,\n  \"currency\": \"RUB\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Check now",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/price-alerts/{{priceAlertId}}/check",
+            "description": "Immediately evaluate the current minimum price and send a push notification if the rule triggers.",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}"
+              }
+            ]
+          }
+        },
+        {
+          "name": "Delete",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/api/v1/price-alerts/{{priceAlertId}}",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}"
+              }
+            ]
+          }
+        },
+        {
+          "name": "Admin check all",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/admin/price-alerts/check",
+            "description": "Admin-only: evaluate all active alerts and return a run summary.",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ]
           }
         }
       ]

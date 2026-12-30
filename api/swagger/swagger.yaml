@@ -41,6 +41,16 @@ info:
     are no direct tickets). With type=train it prefers train connections,
     otherwise it mixes available modes.
 
+    User features (all additive): favorites for tickets/hotels/tours/destinations
+    (GET/POST /api/v1/favorites, DELETE /api/v1/favorites/{id},
+    DELETE /api/v1/favorites/entity/{entity_type}/{entity_id}), price alerts
+    for ticket routes and hotel cities (GET/POST /api/v1/price-alerts,
+    GET/PATCH/DELETE /api/v1/price-alerts/{id},
+    POST /api/v1/price-alerts/{id}/check) with push notifications evaluated by
+    a background worker, and a ticket price calendar
+    (GET /api/v1/tickets/calendar?month=YYYY-MM or from/to dates) returning
+    the cheapest offer per departure day.
+
     WebSocket: connect to /ws?room=global&user_id=<uuid>&name=<name>. See
     docs/WEBSOCKET.md for the full message protocol.
   version: 1.6.0
@@ -73,6 +83,8 @@ tags:
   - name: hotels
   - name: integrations
   - name: translate
+  - name: favorites
+  - name: price-alerts
   - name: push
   - name: admin
   - name: realtime
@@ -735,6 +747,88 @@ components:
               day: { type: string }
               success: { type: integer }
               failed: { type: integer }
+    Favorite:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        entity_type: { type: string, enum: [ticket, hotel, tour, destination] }
+        entity_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        name: { type: string, description: "Additive snapshot: ticket route, hotel/tour/destination name" }
+        image_url: { type: string }
+        price: { type: number }
+        currency: { type: string }
+        entity: { type: object, description: "Additive snapshot of the referenced catalog item (Ticket, Hotel, Tour or Destination)" }
+    AddFavoriteRequest:
+      type: object
+      required: [entity_type, entity_id]
+      properties:
+        entity_type: { type: string, enum: [ticket, hotel, tour, destination] }
+        entity_id: { type: string, format: uuid }
+    PriceAlert:
+      type: object
+      required: [kind]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        user_id: { type: string, format: uuid, readOnly: true }
+        kind: { type: string, enum: [ticket, hotel] }
+        origin_city: { type: string, description: Required for kind=ticket }
+        destination_city: { type: string, description: Required for kind=ticket }
+        city: { type: string, description: Required for kind=hotel }
+        country: { type: string, description: Optional for kind=hotel }
+        type: { type: string, enum: [flight, train, bus], description: Optional transport type for kind=ticket }
+        currency: { type: string, default: RUB }
+        target_price: { type: number, minimum: 0, description: "0 means notify on any price drop" }
+        active: { type: boolean, default: true }
+        last_price: { type: number }
+        last_checked_at: { type: string, format: date-time, nullable: true }
+        last_notified_at: { type: string, format: date-time, nullable: true }
+        last_notified_price: { type: number }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    UpdatePriceAlertRequest:
+      type: object
+      properties:
+        active: { type: boolean }
+        target_price: { type: number, minimum: 0 }
+        currency: { type: string }
+    PriceAlertResult:
+      type: object
+      properties:
+        alert: { $ref: '#/components/schemas/PriceAlert' }
+        current_price: { type: number }
+        triggered: { type: boolean }
+        notified: { type: boolean }
+        message: { type: string }
+    PriceAlertRun:
+      type: object
+      properties:
+        checked: { type: integer }
+        triggered: { type: integer }
+        notified: { type: integer }
+        errors: { type: integer }
+    PriceCalendarDay:
+      type: object
+      properties:
+        date: { type: string, format: date, example: "2026-01-15" }
+        min_price: { type: number }
+        currency: { type: string }
+        offers: { type: integer }
+    PriceCalendar:
+      type: object
+      properties:
+        origin: { type: string }
+        destination: { type: string }
+        month: { type: string, example: "2026-01" }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        currency: { type: string }
+        days:
+          type: array
+          items: { $ref: '#/components/schemas/PriceCalendarDay' }
+        total_offers: { type: integer }
+        cheapest: { $ref: '#/components/schemas/PriceCalendarDay' }
 security:
   - bearerAuth: []
   - userHeader: []
@@ -2134,6 +2228,45 @@ paths:
                     items: { $ref: '#/components/schemas/Ticket' }
                   meta: { type: object }
         '400': { description: Invalid filter, sort or lang }
+  /api/v1/tickets/calendar:
+    get:
+      tags: [tickets]
+      summary: Cheapest ticket price per departure day (price calendar)
+      description: |
+        Groups future tickets by UTC departure date and currency. Provide
+        either month=YYYY-MM (defaults to the current month) or an explicit
+        from/to pair of YYYY-MM-DD dates (inclusive, up to 62 days). Supports
+        the same additive ticket filters as GET /api/v1/tickets (type, origin,
+        destination, currency, source, country, carrier, class, q) with
+        bilingual city/country matching. When several currencies are returned
+        the top-level cheapest field is omitted.
+      security: []
+      parameters:
+        - { name: month, in: query, schema: { type: string }, example: "2026-01", description: "Month in YYYY-MM format; ignored when from/to are set" }
+        - { name: from, in: query, schema: { type: string, format: date }, example: "2026-01-01", description: "Range start YYYY-MM-DD (requires to)" }
+        - { name: to, in: query, schema: { type: string, format: date }, example: "2026-01-31", description: "Range end YYYY-MM-DD, inclusive (requires from)" }
+        - { name: type, in: query, schema: { type: string, enum: [flight, train, bus] } }
+        - { name: origin, in: query, schema: { type: string }, description: Origin city; matches RU and EN names }
+        - { name: destination, in: query, schema: { type: string }, description: Destination city; matches RU and EN names }
+        - { name: source, in: query, schema: { type: string } }
+        - { name: currency, in: query, schema: { type: string }, example: RUB }
+        - { name: country, in: query, schema: { type: string } }
+        - { name: origin_country, in: query, schema: { type: string } }
+        - { name: destination_country, in: query, schema: { type: string } }
+        - { name: carrier, in: query, schema: { type: string } }
+        - { name: class, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/PriceCalendar' }
+        '400': { description: Invalid month/from/to, filter, sort or lang }
   /api/v1/tickets/{id}:
     parameters:
       - $ref: '#/components/parameters/IdPath'
@@ -2214,6 +2347,239 @@ paths:
                         type: array
                         items: { $ref: '#/components/schemas/TranslateResult' }
         '400': { description: Invalid request, too many texts or unsupported language }
+  /api/v1/favorites:
+    get:
+      tags: [favorites]
+      summary: List current user favorites
+      parameters:
+        - { name: entity_type, in: query, schema: { type: string, enum: [ticket, hotel, tour, destination] } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Favorite' }
+                  meta:
+                    type: object
+                    properties:
+                      total: { type: integer }
+        '400': { description: Invalid entity_type }
+        '401': { description: Authorization required }
+    post:
+      tags: [favorites]
+      summary: Add a catalog item to favorites (idempotent)
+      description: Returns 201 when a new favorite is created and 200 with the existing favorite otherwise. The response includes additive snapshot fields (name, image_url, price, currency, entity) resolved from the catalog.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddFavoriteRequest' }
+      responses:
+        '200':
+          description: Already in favorites
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/Favorite' }
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/Favorite' }
+        '400': { description: Invalid request body or entity_id }
+        '401': { description: Authorization required }
+        '404': { description: Catalog entity not found }
+  /api/v1/favorites/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    delete:
+      tags: [favorites]
+      summary: Remove a favorite by favorite ID
+      responses:
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      deleted: { type: boolean }
+                      id: { type: string, format: uuid }
+        '400': { description: Invalid id }
+        '401': { description: Authorization required }
+        '404': { description: Favorite not found }
+  /api/v1/favorites/entity/{entity_type}/{entity_id}:
+    delete:
+      tags: [favorites]
+      summary: Remove a favorite by entity type and entity ID
+      parameters:
+        - { name: entity_type, in: path, required: true, schema: { type: string, enum: [ticket, hotel, tour, destination] } }
+        - { name: entity_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      deleted: { type: boolean }
+                      entity_type: { type: string }
+                      entity_id: { type: string, format: uuid }
+        '400': { description: Invalid entity_type or entity_id }
+        '401': { description: Authorization required }
+        '404': { description: Favorite not found }
+  /api/v1/price-alerts:
+    get:
+      tags: [price-alerts]
+      summary: List current user price alerts
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [ticket, hotel] } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/PriceAlert' }
+                  meta:
+                    type: object
+                    properties:
+                      total: { type: integer }
+        '400': { description: Invalid kind }
+        '401': { description: Authorization required }
+    post:
+      tags: [price-alerts]
+      summary: Create a price alert
+      description: |
+        Creates an alert for a ticket route (kind=ticket, origin_city and
+        destination_city required) or a hotel city (kind=hotel, city required).
+        target_price > 0 notifies when the minimum price reaches the target;
+        target_price = 0 notifies on any price drop. The current minimum price
+        is stored as a baseline without sending a notification.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PriceAlert' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/PriceAlert' }
+        '400': { description: Validation error }
+        '401': { description: Authorization required }
+  /api/v1/price-alerts/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [price-alerts]
+      summary: Get a price alert by ID
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/PriceAlert' }
+        '400': { description: Invalid id }
+        '401': { description: Authorization required }
+        '404': { description: Not found }
+    patch:
+      tags: [price-alerts]
+      summary: Update active flag, target price or currency
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdatePriceAlertRequest' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/PriceAlert' }
+        '400': { description: Invalid id or body }
+        '401': { description: Authorization required }
+        '404': { description: Not found }
+    delete:
+      tags: [price-alerts]
+      summary: Delete a price alert
+      responses:
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      deleted: { type: boolean }
+                      id: { type: string, format: uuid }
+        '400': { description: Invalid id }
+        '401': { description: Authorization required }
+        '404': { description: Not found }
+  /api/v1/price-alerts/{id}/check:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      tags: [price-alerts]
+      summary: Evaluate a price alert immediately
+      description: Recomputes the current minimum price and sends a push notification if the alert is active and its rule triggers.
+      responses:
+        '200':
+          description: Evaluation result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/PriceAlertResult' }
+        '400': { description: Invalid id }
+        '401': { description: Authorization required }
+        '404': { description: Not found }
   /api/v1/devices:
     get:
       tags: [push]
@@ -2261,6 +2627,23 @@ paths:
       summary: Current push provider
       responses:
         '200': { description: OK }
+  /api/v1/admin/price-alerts/check:
+    post:
+      tags: [price-alerts, admin]
+      summary: Evaluate all active price alerts (admin)
+      description: Runs one evaluation pass over every active price alert and sends push notifications for triggered alerts. The same pass runs in the background every PRICE_ALERT_INTERVAL (default 5m).
+      responses:
+        '200':
+          description: Run summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/PriceAlertRun' }
+        '401': { description: Authorization required }
+        '403': { description: Admin role required }
   /api/v1/admin/tickets:
     post:
       tags: [admin]

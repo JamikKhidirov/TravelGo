@@ -34,7 +34,12 @@ services:
     restart: unless-stopped
 
   app:
-    build: .
+    build:
+      context: .
+      args:
+        VERSION: ${APP_VERSION:-1.6.0}
+        COMMIT: ${APP_COMMIT:-local}
+        BUILD_DATE: ${APP_BUILD_DATE:-local}
     container_name: travel-app
     depends_on:
       postgres:
@@ -64,6 +69,7 @@ services:
       SYNC_INTERVAL_MINUTES: ${SYNC_INTERVAL_MINUTES:-60}
       SYNC_ON_START: ${SYNC_ON_START:-true}
       SYNC_TIMEOUT_SECONDS: ${SYNC_TIMEOUT_SECONDS:-120}
+      PRICE_ALERT_INTERVAL: ${PRICE_ALERT_INTERVAL:-5m}
     volumes:
       - ./configs/config.yaml:/configs/config.yaml
     healthcheck:
