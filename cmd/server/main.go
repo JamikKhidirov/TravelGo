@@ -20,9 +20,11 @@ import (
 	"go-travel/internal/adapter/mock"
 	"go-travel/internal/adapter/msp2"
 	"go-travel/internal/adapter/opencountries"
+	"go-travel/internal/adapter/overpass"
 	"go-travel/internal/adapter/regional"
 	scraper "go-travel/internal/adapter/scraper"
 	"go-travel/internal/adapter/transport"
+	"go-travel/internal/adapter/wikivoyage"
 	"go-travel/internal/adapter/worldbank"
 	"go-travel/internal/broker"
 	"go-travel/internal/cache"
@@ -183,6 +185,8 @@ func main() {
 	worldBankSrc := worldbank.NewSource()
 	countryJSONSrc := countryjson.NewSource()
 	openCountriesSrc := opencountries.NewSource()
+	wikivoyageSrc := wikivoyage.NewSource()
+	overpassSrc := overpass.NewSource()
 	flightSrc := transport.NewFlightSource()
 	railSrc := transport.NewRailSource()
 	hotelSrc := aggregator.NewHotelSource()
@@ -190,10 +194,13 @@ func main() {
 	excursionSrc := aggregator.NewExcursionSource()
 	busSrc := aggregator.NewBusSource()
 
-	// Real public APIs need no key; synthetic MSP aggregators generate offers
-	// locally so the whole catalog works offline as well.
+	// Real public APIs need no key (Wikivoyage provides real city guides and
+	// photos, OpenStreetMap Overpass provides real POIs); synthetic MSP
+	// aggregators generate offers locally so most of the catalog works offline
+	// as well.
 	sources := []service.Source{
 		scraperSrc, countriesNowSrc, worldBankSrc, countryJSONSrc, openCountriesSrc,
+		wikivoyageSrc, overpassSrc,
 		msp2Src, flightSrc, railSrc,
 		hotelSrc, cruiseSrc, excursionSrc, busSrc,
 	}

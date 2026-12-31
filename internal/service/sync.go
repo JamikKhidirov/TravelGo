@@ -227,6 +227,28 @@ func (s *SyncService) finish() {
 	s.mu.Unlock()
 }
 
+// resolveTourDestination keeps the historical modulo assignment for adapters
+// that leave DestinationID empty, while letting sources with multiple tours per
+// destination link each tour to the exact city it belongs to. adapter-provided
+// UUIDs are mapped to the IDs actually stored in PostgreSQL (upsert returns the
+// existing row ID when a destination already exists).
+func resolveTourDestination(want uuid.UUID, idMap map[uuid.UUID]uuid.UUID, destIDs []uuid.UUID, index int) uuid.UUID {
+	if len(destIDs) == 0 {
+		return uuid.Nil
+	}
+	if want != uuid.Nil {
+		if mapped, ok := idMap[want]; ok {
+			return mapped
+		}
+		for _, id := range destIDs {
+			if id == want {
+				return id
+			}
+		}
+	}
+	return destIDs[index%len(destIDs)]
+}
+
 func (s *SyncService) syncSource(ctx context.Context, src Source) SourceResult {
 	started := time.Now()
 	res := SourceResult{Source: src.Name()}
@@ -245,7 +267,9 @@ func (s *SyncService) syncSource(ctx context.Context, src Source) SourceResult {
 	}
 
 	failJob := func(err error) SourceResult {
-		_ = s.repo.UpdateSyncJob(ctx, job.ID, "failed", res.Records, err.Error())
+		jobCtx, cancel := jobUpdateContext(ctx)
+		_ = s.repo.UpdateSyncJob(jobCtx, job.ID, "failed", res.Records, err.Error())
+		cancel()
 		res.Error = err.Error()
 		res.DurationMS = time.Since(started).Milliseconds()
 		return res
@@ -256,12 +280,17 @@ func (s *SyncService) syncSource(ctx context.Context, src Source) SourceResult {
 		return failJob(fmt.Errorf("fetch destinations: %w", err))
 	}
 	destIDs := make([]uuid.UUID, 0, len(dests))
+	destIDMap := make(map[uuid.UUID]uuid.UUID, len(dests))
 	for i := range dests {
+		originalID := dests[i].ID
 		if err := s.repo.CreateDestination(ctx, &dests[i]); err != nil {
 			res.Failed++
 			continue
 		}
 		destIDs = append(destIDs, dests[i].ID)
+		if originalID != uuid.Nil {
+			destIDMap[originalID] = dests[i].ID
+		}
 		res.Destinations++
 		res.Records++
 	}
@@ -271,11 +300,7 @@ func (s *SyncService) syncSource(ctx context.Context, src Source) SourceResult {
 		return failJob(fmt.Errorf("fetch tours: %w", err))
 	}
 	for i := range tours {
-		if len(destIDs) > 0 {
-			tours[i].DestinationID = destIDs[i%len(destIDs)]
-		} else {
-			tours[i].DestinationID = uuid.Nil
-		}
+		tours[i].DestinationID = resolveTourDestination(tours[i].DestinationID, destIDMap, destIDs, i)
 		if err := s.repo.CreateTour(ctx, &tours[i]); err != nil {
 			res.Failed++
 			continue
@@ -341,11 +366,24 @@ func (s *SyncService) syncSource(ctx context.Context, src Source) SourceResult {
 		jobErr = fmt.Sprintf("all %d records failed", res.Failed)
 		res.Error = jobErr
 	}
-	if err := s.repo.UpdateSyncJob(ctx, job.ID, status, res.Records, jobErr); err != nil {
-		res.Error = fmt.Sprintf("update sync job: %v", err)
+	jobCtx, cancel := jobUpdateContext(ctx)
+	updateErr := s.repo.UpdateSyncJob(jobCtx, job.ID, status, res.Records, jobErr)
+	cancel()
+	if updateErr != nil {
+		res.Error = fmt.Sprintf("update sync job: %v", updateErr)
 	}
 	res.DurationMS = time.Since(started).Milliseconds()
 	return res
+}
+
+// jobUpdateContext detaches the short sync-job status update from an expired
+// run context, so a timed-out source is marked failed instead of staying
+// "running" forever in the sync history.
+func jobUpdateContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx.Err() == nil {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(context.Background(), 5*time.Second)
 }
 
 // StartScheduler launches the background sync loop. It runs immediately when

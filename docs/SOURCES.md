@@ -22,6 +22,8 @@ curl http://localhost:8080/api/v1/sources
 | `worldbank` | public-api | `https://api.worldbank.org/v2/country` | нет | страны, столицы, регион, доход |
 | `countryjson` | public-api | `https://cdn.jsdelivr.net/npm/country-json/src/country-by-capital-city.json` | нет | страны и столицы (245) |
 | `open_countries` | public-api | `https://cdn.jsdelivr.net/gh/mledoze/countries@master/countries.json` | нет | страны, столицы, ISO-коды, регионы и субрегионы (250) |
+| `wikivoyage` | public-api | `https://en.wikivoyage.org/w/api.php` | нет | реальные путеводители, описания, координаты и фото 40 городов + 40 городских туров |
+| `osm_overpass` | public-api | `https://overpass-api.de/api/interpreter` | нет | реальные POI в 10 городах: 10 направлений и 20 туров (ODbL) |
 | `mock_msp_server` | msp | — | нет | направления, туры, билеты |
 | `msp2_server` | msp | — | нет | направления, туры, билеты |
 | `flight_msp_server` | msp | — | нет | авиабилеты |
@@ -119,6 +121,72 @@ curl http://localhost:8080/api/v1/sources
   `description`), плюс один тур на столицу. Записи без столицы пропускаются.
 - **External ID:** `open_countries:city:<ISO2>:<Capital>`,
   `open_countries:tour:<ISO2>:<Capital>`.
+
+### `wikivoyage`
+
+- **Что тянет:** вступления реальных путеводителей Wikivoyage (MediaWiki API),
+  координаты городов и главное фото страницы через `pageimages`.
+- **Запрос:** два batch-запроса по 20 городов:
+  `GET https://en.wikivoyage.org/w/api.php?action=query&format=json&formatversion=2&prop=extracts|pageimages|coordinates&exintro=1&explaintext=1&exlimit=max&piprop=thumbnail&pithumbsize=1200&colimit=max&redirects=1&titles=...`
+- **Ключ:** не нужен. Обязателен информативный `User-Agent`
+  (`GoTravel/1.6 (https://github.com/JamikKhidirov/TravelGo; travel aggregator)`),
+  иначе Wikimedia ограничивает запросы.
+- **Города:** 40 популярных направлений: Москва, Санкт-Петербург, Сочи, Казань,
+  Екатеринбург, Новосибирск, Владивосток, Калининград, Иркутск, Мурманск,
+  Париж, Лондон, Рим, Барселона, Амстердам, Прага, Вена, Венеция, Стамбул,
+  Дубай, Абу-Даби, Каир, Марракеш, Кейптаун, Токио, Киото, Бангкок, Пхукет,
+  Сингапур, Сеул, Пекин, Гонконг, Бали, Дели, Тбилиси, Ереван, Нью-Йорк,
+  Лос-Анджелес, Рио-де-Жанейро и Сидней.
+- **Маппинг:** одна страница → одно направление (`city = title`,
+  `country` из закреплённой таблицы, `description` = очищенный экстракт +
+  координаты) и один городской тур «City Highlights — <город>» с тем же фото.
+  Редиректы и нормализация заголовков отслеживаются, отсутствующие страницы
+  пропускаются.
+- **Что реальное, а что оценка:** описание, координаты, название и фото — из
+  Wikivoyage/Wikimedia; цена, рейтинг, длительность 3–6 дней и дата старта —
+  детерминированные оценки каталога (`catalog.PriceFor`/`RatingFor`), потому что
+  Wikivoyage не продаёт туры. Если у страницы нет `pageimages`, используется
+  детерминированный `picsum.photos`.
+- **External ID:** `wikivoyage:city:<pageid>`, `wikivoyage:tour:<pageid>`.
+- **Лимиты и кеш:** клиент 15 секунд, 12 секунд на batch (два batch = максимум
+  ~24 секунды), кеш 10 минут; при сбое обоих batch источник завершается ошибкой,
+  но ранее сохранённые записи в PostgreSQL остаются.
+- **Атрибуция:** текст Wikivoyage — CC BY-SA, фотографии — по лицензиям
+  соответствующих файлов Wikimedia Commons.
+- **Объём на чистой БД:** 40 направлений и 40 туров.
+
+### `osm_overpass`
+
+- **Что тянет:** реальные объекты OpenStreetMap с тегом
+  `tourism=attraction|museum|viewpoint|gallery|theme_park|zoo` и непустым
+  `name` в центрах 10 городов: Москва, Санкт-Петербург, Сочи, Париж, Рим,
+  Барселона, Стамбул, Дубай, Токио, Бангкок.
+- **Запрос:** один GET к
+  `https://overpass-api.de/api/interpreter?data=<Overpass QL>`: для каждого города
+  свой `nwr["tourism"~"^(attraction|museum|viewpoint|gallery|theme_park|zoo)$"]["name"](bbox); out center tags 2;`.
+  Один запрос возвращает 20 элементов (~13 КБ JSON) — это укладывается в лимит
+  публичного endpoint и не требует 10 отдельных запросов, которые он
+  троттлит.
+- **Ключ:** не нужен; отправляется тот же `User-Agent` `GoTravel/1.6 (...)`,
+  retry на 429/5xx и сетевые ошибки — через `internal/adapter/httpx`.
+- **Маппинг:** 10 bbox → 10 направлений; каждый именованный POI → тур на
+  1 день «<название> (<город>)» с точной привязкой к своему направлению
+  (sync сохраняет соответствие adapter UUID → ID в PostgreSQL). В описании:
+  категория, город, страна, координаты, адрес (`addr:street`/`addr:housenumber`),
+  ссылка Wikipedia при наличии тега и обязательная строка
+  `Data: OpenStreetMap contributors (ODbL).`
+- **Что реальное, а что оценка:** название, категория, координаты, адрес,
+  Wikipedia-ссылка — реальные из OSM; цена (15–120 USD), рейтинг и дата старта
+  (1–14 дней от текущей даты) — детерминированные оценки каталога, так как OSM
+  не продаёт билеты. Фото: `image` (URL или имя файла) или
+  `wikimedia_commons` → `https://commons.wikimedia.org/wiki/Special:FilePath/<file>?width=800`;
+  если тегов нет — детерминированный `picsum.photos`.
+- **External ID:** `osm_overpass:city:<slug>`, `osm_overpass:tour:<slug>:<type>-<id>`.
+- **Лимиты и кеш:** таймаут 20 секунд на запрос, общий бюджет fetch 30 секунд,
+  кеш 15 минут. При недоступности Overpass источник завершается ошибкой, не
+  расходуя весь 120-секундный sync; уже сохранённые записи не удаляются.
+- **Атрибуция:** данные OpenStreetMap contributors, лицензия ODbL.
+- **Объём на чистой БД:** 10 направлений и 20 туров.
 
 > REST Countries (`restcountries.com`) больше не подходит: версии v1–v4 отключены,
 > а v5 требует API-ключ. Поэтому используются World Bank, CountryJSON и
@@ -316,13 +384,14 @@ curl http://localhost:8080/api/v1/sources
 | `intl_hotel_asia_msp_server` | USD | 22 | Токио, Сеул, Пекин, Шанхай, Бангкок, Пхукет, Чиангмай, Паттайя, Сингапур, Куала-Лумпур, Дели, Мумбаи, Гоа, Мале |
 | `intl_hotel_egypt_msp_server` | USD | 18 | Каир, Хургада, Шарм-эль-Шейх, Луксор, Марса-Алам |
 
-Итого после синхронизации в каталоге **140 источников** (139 без
-`mock_msp_server`): 5 публичных API, 125 региональных MSP-серверов, 8 базовых
+Итого после синхронизации в каталоге **142 источника** (141 без
+`mock_msp_server`): 7 публичных API, 125 региональных MSP-серверов, 8 базовых
 MSP и 2 внешних REST/gRPC интеграции. Региональные источники дают **2210+ билетов**
 (60 транспортных серверов, включая 30 новых ЖД/авиа), **245 направлений и 537
 туров**, а также **377 отелей** с фото галереями (20 отельных серверов: 15
-российских и 5 международных). Вместе с базовыми MSP и внешними интеграциями в
-каталоге более **2300 билетов** и **389 отелей**; все цены в `RUB`/`USD`.
+российских и 5 международных). Вместе с базовыми MSP, публичными API и внешними
+интеграциями в каталоге **1 406 направлений, 1 741 тур, более 2300 билетов и
+389 отелей**; все цены в `RUB`/`USD`.
 Билеты доступны через `GET /api/v1/tickets`, `GET /api/v1/tickets/search`,
 `GET /api/v1/tickets/russian` и `GET /api/v1/tickets/{id}`, отели — через
 `GET /api/v1/hotels`, `GET /api/v1/hotels/search`, `GET /api/v1/hotels/{id}` и
@@ -604,5 +673,10 @@ func (s *MySource) Describe() model.SourceInfo {
   подключить как внешний коннектор (`integrations.connectors`) с `api_key`.
 - Реальные «билеты» без ключа получить нельзя: крупные авиа/ЖД API требуют
   регистрацию. Поэтому билеты в демо приходят из MSP-агрегаторов.
-- Данные публичных API кешируются в памяти на 5 минут, чтобы `FetchDestinations`
-  и `FetchTours` не делали два одинаковых запроса за один синк.
+- Данные публичных API кешируются в памяти на 5–15 минут (Wikivoyage — 10 минут,
+  Overpass — 15 минут, остальные — 5 минут), чтобы `FetchDestinations` и
+  `FetchTours` не делали два одинаковых запроса за один синк.
+- Внешние публичные API (Wikivoyage, Overpass, CityAPI, World Bank и др.) могут
+  быть временно недоступны или ограничивать частоту запросов. Адаптеры ограничивают
+  время запросов и сохраняют ранее загруженные записи в PostgreSQL, но не могут
+  гарантировать свежесть данных без доступа к источнику.

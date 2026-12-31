@@ -1,8 +1,8 @@
 # Документация GoTravel
 
-- [REST API](REST.md) — все эндпоинты (включая избранное, алерты цен и календарь низких цен), авторизация, пагинация, примеры `curl`.
+- [REST API](REST.md) — все эндпоинты (включая публичные данные Wikivoyage/OpenStreetMap Overpass, избранное, алерты цен и календарь низких цен), авторизация, пагинация, примеры `curl`.
 - [WebSocket](WEBSOCKET.md) — геолокация, presence, комнаты, форматы сообщений.
-- [Архитектура](ARCHITECTURE.md) — слои, синхронизация MSP, билеты, отели, избранное/алерты/календарь, push, трекинг аутентификации (устройства, IP, аудит, rate limit).
+- [Архитектура](ARCHITECTURE.md) — слои, синхронизация MSP и публичных API (Wikivoyage, Overpass), билеты, отели, избранное/алерты/календарь, push, трекинг аутентификации (устройства, IP, аудит, rate limit).
 - [Деплой на VPS](DEPLOYMENT.md) — Docker, Nginx/Caddy, TLS, backup, systemd.
 - [Swagger UI](http://localhost:8080/swagger/index.html) — интерактивная документация (локально).
 - [OpenAPI YAML](../api/swagger/swagger.yaml) — спецификация.

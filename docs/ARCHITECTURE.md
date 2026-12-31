@@ -10,6 +10,8 @@ flowchart LR
         P1["cityapi_free\ncityapi.org"]
         P2["countriesnow\ncountries + capitals"]
         P3["worldbank\ncapitals + region"]
+        P4["wikivoyage\nguides + photos"]
+        P5["osm_overpass\nPOI + coords"]
     end
 
     subgraph MSP["MSP-агрегаторы (без ключей)"]
@@ -33,6 +35,8 @@ flowchart LR
     P1 --> SYNC
     P2 --> SYNC
     P3 --> SYNC
+    P4 --> SYNC
+    P5 --> SYNC
     M1 --> SYNC
     M2 --> SYNC
     M4 --> SYNC
@@ -83,11 +87,19 @@ flowchart TB
    и hotels (если источник реализует `HotelSource`); каждый билет и отель получает
    фотографии (`image_url` + галерея `photos`).
 4. Публичные адаптеры ходят по HTTP через общий клиент `internal/adapter/httpx`
-   (retry, таймауты, User-Agent, лимит размера тела).
+   (retry, таймауты, User-Agent, лимит размера тела). Wikivoyage и Overpass
+   передают описательный `BotUserAgent` (`GoTravel/1.6 (...)`) и дополнительно
+   ограничивают время своих batch-запросов (Wikivoyage 12 с на batch, Overpass
+   20 с на запрос и 30 с на весь fetch), чтобы медленный внешний API не съел
+   общий 120-секундный sync.
 5. Данные сохраняются через upsert по `(source, external_id)`, поэтому повторная
    синхронизация обновляет записи, а не создаёт дубликаты.
 6. Туры привязываются к направлениям того же источника, билеты доступны для фильтрации
-   по городу, типу и дате.
+   по городу, типу и дате. Если адаптер сам выставляет `DestinationID` (Wikivoyage
+   и Overpass — несколько туров на город), sync запоминает исходные UUID
+   направлений и после upsert подставляет реальные ID из PostgreSQL; для старых
+   адаптеров с пустым `DestinationID` сохраняется прежнее распределение
+   `destIDs[index % len(destIDs)]`.
 7. Ручной и фоновый запуск разделяют один мьютекс: параллельный вызов получает `409`.
 8. Ответ `/sync` содержит отчёт по источникам (`records`, `failed`, `sources[]`),
    клиент получает уже объединённые данные из одного API.
@@ -117,6 +129,8 @@ flowchart TB
 | `excursion_msp_server` | msp | не нужен | экскурсионные туры |
 | `bus_msp_server` | msp | не нужен | автобусные билеты |
 | `countryjson`, `open_countries` | public-api | не нужен | страны и столицы (245 / 250) |
+| `wikivoyage` | public-api | не нужен | реальные описания, координаты и фото 40 городов + 40 городских туров |
+| `osm_overpass` | public-api | не нужен | реальные POI (музеи, галереи, смотровые) в 10 городах: 10 направлений и 20 туров |
 | 125 региональных MSP (`internal/adapter/regional`) | msp | не нужен | ЖД/авиа/автобусы, туры, 377 отелей с фото (включая 50 новых серверов `extra3.go`) |
 | `rest_demo_msp`, `grpc_demo_msp` | msp (external) | не нужен (для реальных партнёров опционально) | направления, туры, билеты, отели через REST/gRPC |
 

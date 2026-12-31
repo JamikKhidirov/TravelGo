@@ -2,7 +2,7 @@
   "info": {
     "name": "GoTravel API",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Complete GoTravel API collection: health, destinations, tours, events, sync (all / single source), auth (JWT + refresh, MFA/TOTP, WebAuthn passkeys, sessions/devices), OAuth2/OIDC with PKCE, cart, orders, payments, reviews, vouchers, tickets (RU/EN, transfers, photos, price calendar), hotels (photos, filters, bilingual search), favorites, price alerts with push checks, external REST/gRPC integrations, push, RBAC/ABAC and admin."
+    "description": "Complete GoTravel API collection: health, destinations, tours, events, sync (all / single source), public catalog sources (including Wikivoyage city guides and OpenStreetMap Overpass POIs), auth (JWT + refresh, MFA/TOTP, WebAuthn passkeys, sessions/devices), OAuth2/OIDC with PKCE, cart, orders, payments, reviews, vouchers, tickets (RU/EN, transfers, photos, price calendar), hotels (photos, filters, bilingual search), favorites, price alerts with push checks, external REST/gRPC integrations, push, RBAC/ABAC and admin."
   },
   "variable": [
     {
@@ -380,7 +380,7 @@
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/api/v1/sources",
-            "description": "Returns every configured catalog source with kind (public-api/msp), data URL, whether an API key is required and which entities it produces (destinations/tours/tickets/hotels)."
+            "description": "Returns all 142 configured catalog sources (7 public APIs + 135 MSP/integrations) with kind (public-api/msp), data URL, whether an API key is required and which entities it produces (destinations/tours/tickets/hotels). Includes wikivoyage (real guides/photos, 40 cities) and osm_overpass (real OSM POIs, 10 cities). Both are keyless and expose destinations/tours via the public /api/v1/destinations and /api/v1/tours endpoints."
           }
         },
         {

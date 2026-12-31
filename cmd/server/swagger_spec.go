@@ -9,7 +9,15 @@ info:
     realtime geolocation over WebSocket and exposes REST endpoints.
 
     Public API sources require no keys (CityAPI, CountriesNow, World Bank,
-    CountryJSON, Open Countries).
+    CountryJSON, Open Countries, Wikivoyage, OpenStreetMap Overpass).
+    Wikivoyage provides real city-guide extracts, coordinates and photos for
+    40 cities (40 destinations + 40 self-guided tours); OpenStreetMap Overpass
+    provides real named museums, galleries, attractions and viewpoints in
+    10 cities (10 destinations + 20 tours, ODbL). Both are served through the
+    regular public /api/v1/destinations and /api/v1/tours endpoints and are
+    listed by GET /api/v1/sources. Wikivoyage/Overpass prices, ratings and
+    start dates are deterministic catalogue estimates, while titles,
+    descriptions, coordinates and photos are real source data.
     Additional MSP aggregators generate offers locally, so the demo works
     offline too: 125 regional servers, including Russian rail/air/bus tickets
     by region (ru_*_msp_server, RUB), regional Russian tour offers (resorts,
@@ -24,7 +32,7 @@ info:
     servers are integrated over REST and gRPC (bundled rest_demo_msp and
     grpc_demo_msp connectors; real partners are configured under
     integrations.connectors), plus the base MSP servers (mock, msp2, flight,
-    rail, bus, hotel, cruise, excursion): 140 sources total (139 without
+    rail, bus, hotel, cruise, excursion): 142 sources total (141 without
     mock). Catalog sources and capabilities: GET /api/v1/sources. External
     connectors: GET /api/v1/integrations.
 
@@ -1146,7 +1154,7 @@ paths:
     post:
       tags: [sync]
       summary: Sync all MSP and public sources
-      description: Fetches every configured source (140 sources incl. 50 new rail/air/hotel MSP servers and REST/gRPC integrations), upserts records into PostgreSQL and returns a per-source report.
+      description: Fetches every configured source (142 sources incl. Wikivoyage and OpenStreetMap Overpass public APIs, 50 new rail/air/hotel MSP servers and REST/gRPC integrations), upserts records into PostgreSQL and returns a per-source report.
       responses:
         '200': { description: Sync completed, report in data }
         '409': { description: Another sync run is already in progress }

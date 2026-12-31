@@ -9,20 +9,30 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 )
 
 const (
 	// UserAgent is sent with every outgoing catalog request.
 	UserAgent = "go-travel-bot/1.0"
+	// BotUserAgent is a descriptive User-Agent for APIs such as Wikimedia and
+	// Overpass that ask clients to identify the application and a contact URL.
+	BotUserAgent = "GoTravel/1.6 (https://github.com/JamikKhidirov/TravelGo; travel aggregator)"
 	// maxBody caps responses so a misbehaving API cannot exhaust memory.
 	maxBody = 16 << 20 // 16 MiB
 )
 
 // GetJSON performs a GET request and decodes a JSON response into out.
-// 4xx responses (except 429) are returned immediately; 5xx and network errors
-// are retried up to three times with a short backoff.
+// 4xx responses (except 429) are returned immediately; 5xx, 429 and network
+// errors are retried up to three times with a short backoff.
 func GetJSON(ctx context.Context, client *http.Client, url string, out any) error {
+	return GetJSONWithHeaders(ctx, client, url, nil, out)
+}
+
+// GetJSONWithHeaders is GetJSON with optional request headers. A custom
+// User-Agent header overrides the default httpx.UserAgent.
+func GetJSONWithHeaders(ctx context.Context, client *http.Client, url string, headers map[string]string, out any) error {
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
@@ -35,7 +45,11 @@ func GetJSON(ctx context.Context, client *http.Client, url string, out any) erro
 		}
 		req.Header.Set("User-Agent", UserAgent)
 		req.Header.Set("Accept", "application/json")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
 
+		var retryAfter time.Duration
 		resp, err := client.Do(req)
 		if err != nil {
 			lastErr = err
@@ -54,18 +68,41 @@ func GetJSON(ctx context.Context, client *http.Client, url string, out any) erro
 				if resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests {
 					return lastErr
 				}
+				if resp.StatusCode == http.StatusTooManyRequests {
+					retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
+				}
 			}
 		}
 
 		if attempt < attempts {
+			wait := time.Duration(attempt) * 500 * time.Millisecond
+			if retryAfter > 0 {
+				wait = retryAfter
+			}
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
+			case <-time.After(wait):
 			}
 		}
 	}
 	return lastErr
+}
+
+// parseRetryAfter reads a whole-second Retry-After header and caps it at 10s
+// so a sync request cannot hang for an unreasonable amount of time.
+func parseRetryAfter(v string) time.Duration {
+	if v == "" {
+		return 0
+	}
+	secs, err := strconv.Atoi(v)
+	if err != nil || secs <= 0 {
+		return 0
+	}
+	if secs > 10 {
+		secs = 10
+	}
+	return time.Duration(secs) * time.Second
 }
 
 // Truncate shortens a response body for error messages.

@@ -49,6 +49,7 @@ flowchart LR
         A6["hotel / cruise / excursion · MSP"]
         A7["125 региональных MSP\nЖД · авиа · отели"]
         A8["external MSP\nREST / gRPC"]
+        A9["wikivoyage / osm_overpass\npublic API"]
     end
     A1 --> SYNC["SyncService"]
     A2 --> SYNC
@@ -58,6 +59,7 @@ flowchart LR
     A6 --> SYNC
     A7 --> SYNC
     A8 --> SYNC
+    A9 --> SYNC
     SYNC --> DB[("PostgreSQL")]
     DB --> API["REST API"]
     DB --> WS["WebSocket"]
@@ -74,14 +76,14 @@ flowchart LR
 
 | Метрика | Значение |
 |---|---|
-| Всего источников | **140** (5 public API + 135 MSP) |
-| Источников без API-ключей | **140** |
+| Всего источников | **142** (7 public API + 135 MSP) |
+| Источников без API-ключей | **142** |
 | Региональных MSP-серверов | **125** (ЖД, авиа, автобусы, туры, отели) |
 | Источников с отелями | **22** |
 | Источников с билетами | **86** |
 | Внешние интеграции | **3** (`rest_demo_msp`, `grpc_demo_msp`, `partner_rest`) |
-| Направления | **1 356** |
-| Туры | **1 681** |
+| Направления | **1 406** |
+| Туры | **1 741** |
 | Билеты | **2 567** |
 | Отели | **389** |
 | Фото у билетов / сегментов | **3** на запись (`image_url` + `photos`) |
@@ -93,7 +95,8 @@ flowchart LR
 
 ## Возможности
 
-- **Агрегатор без ключей:** публичные CityAPI, CountriesNow, World Bank, CountryJSON и Open Countries + 125 региональных MSP-серверов (ЖД, авиа, автобусы, туры, отели).
+- **Агрегатор без ключей:** публичные CityAPI, CountriesNow, World Bank, CountryJSON, Open Countries, Wikivoyage и OpenStreetMap Overpass + 125 региональных MSP-серверов (ЖД, авиа, автобусы, туры, отели).
+- **Реальные путеводители и достопримечательности:** `wikivoyage` приносит описания, координаты и фото 40 городов мира, `osm_overpass` — 20 реальных музеев, галерей и достопримечательностей в 10 городах; оба источника отдают направления и туры через общие публичные `/api/v1/destinations` и `/api/v1/tours`.
 - **Внешние интеграции REST и gRPC:** конфигурируемые коннекторы в `integrations.connectors` (API-ключ опционально), встроенные демо-серверы `rest_demo_msp`/`grpc_demo_msp`, проверка связи `POST /api/v1/integrations/{name}/test`, синхронизация одного источника `POST /api/v1/sync/sources/{name}`.
 - **Отели с фотографиями:** 20 отельных MSP-серверов (15 российских + 5 международных) и демо-интеграции; `GET /api/v1/hotels` с фильтрами, сортировкой и билингвальным поиском; у каждого отеля `image_url`, галерея `photos` и `amenities`.
 - **Фотографии билетов:** каждый билет и сегмент пересадки содержит `image_url` и галерею `photos`.
@@ -528,6 +531,8 @@ MSP-агрегаторы генерируют предложения локал�
 | `worldbank` | public API | нет | страны, столицы, регион, доход (`api.worldbank.org`) |
 | `countryjson` | public API | нет | страны и столицы (`country-json` на jsDelivr CDN) |
 | `open_countries` | public API | нет | страны, столицы, ISO-коды, регионы (`mledoze/countries` на jsDelivr CDN) |
+| `wikivoyage` | public API | нет | реальные путеводители, координаты и фото 40 городов + 40 городских туров (`en.wikivoyage.org`) |
+| `osm_overpass` | public API | нет | реальные POI (музеи, галереи, смотровые, парки) в 10 городах: 10 направлений и 20 туров (`overpass-api.de`, ODbL) |
 | `hotel_msp_server` | MSP | нет | гостиничные пакеты |
 | `cruise_msp_server` | MSP | нет | круизы |
 | `excursion_msp_server` | MSP | нет | экскурсионные туры |
@@ -548,18 +553,38 @@ MSP-агрегаторы генерируют предложения локал�
 | `rest_demo_msp` | MSP (external REST) | нет | направления, туры, билеты и отели (с фото) по REST `http://127.0.0.1:9091` |
 | `grpc_demo_msp` | MSP (external gRPC) | нет | направления, туры, билеты и отели (с фото) по gRPC `127.0.0.1:9090` |
 
-Всего **140 источников** (139 без `mock_msp_server`): 125 региональных MSP-серверов
+Всего **142 источника** (141 без `mock_msp_server`): 125 региональных MSP-серверов
 (60 транспортных дают 2210+ билетов, 30 туристических — 245 направлений и 537 туров,
-20 отельных — 377 отелей), 8 базовых MSP, 5 публичных API (CityAPI, CountriesNow,
-World Bank, CountryJSON, Open Countries) и 2 внешние REST/gRPC интеграции. Вместе
-с базовыми MSP и демо-интеграциями в каталоге 2300+ билетов и 389 отелей; полный
-список — в [docs/SOURCES.md](docs/SOURCES.md).
+20 отельных — 377 отелей), 8 базовых MSP, 7 публичных API (CityAPI, CountriesNow,
+World Bank, CountryJSON, Open Countries, Wikivoyage, OpenStreetMap Overpass) и
+2 внешние REST/gRPC интеграции. В каталоге **1 406 направлений, 1 741 тур**,
+2300+ билетов и 389 отелей; полный список — в [docs/SOURCES.md](docs/SOURCES.md).
 
 Публичные адаптеры используют общий HTTP-клиент с retry, таймаутами и лимитом
 тела ответа. CountriesNow берёт компактный список столиц (а не тяжёлый
 `/countries` с миллионом городов), World Bank пропускает региональные агрегаты
 без столицы. CityAPI на бесплатном тарифе отдаёт одну страницу (`?limit=100`),
 cursor-пагинация заблокирована.
+
+`wikivoyage` делает два batch-запроса по 20 городов (`prop=extracts|pageimages|coordinates`,
+`exintro=1`, `explaintext=1`, `pithumbsize=1200`, `redirects=1`) с User-Agent
+`GoTravel/1.6 (...)`, таймаутом 12 секунд на batch и кешем 10 минут. Описания,
+координаты и фото городов — реальные из Wikivoyage/Wikimedia; цена, рейтинг и
+длительность тура — детерминированные оценки каталога, потому что Wikivoyage не
+продаёт туры. `osm_overpass` одним запросом Overpass QL получает по 2 именованных
+POI (`tourism=attraction|museum|viewpoint|gallery|theme_park|zoo`) в 10 городах
+(20 туров, ~13 КБ JSON), кеширует снимок на 15 минут и ограничивает fetch 30
+секундами. Названия, категории, координаты, адреса и ссылки Wikipedia — реальные
+из OpenStreetMap (ODbL); фото берутся из тегов `image`/`wikimedia_commons` через
+Wikimedia Commons, а при их отсутствии используется детерминированный
+`picsum.photos`. Цены, даты старта и рейтинги OSM-туров — оценки каталога, так
+как OSM не продаёт билеты. Примеры:
+
+```bash
+curl "http://localhost:8080/api/v1/tours/search?q=Moscow"
+curl "http://localhost:8080/api/v1/destinations?page_size=100"
+curl "http://localhost:8080/api/v1/sources"
+```
 
 `mock_msp_server` отключается через `mock.enabled: false` (или
 `MOCK_ENABLED=false`), остальные источники включены всегда. Все билеты
@@ -743,7 +768,7 @@ go build -trimpath -ldflags "-s -w -X main.Version=1.6.0 -X main.Commit=$(git re
 
 ```text
 cmd/server/                 точка входа, версия сборки, Swagger UI, WebSocket, admin panel
-internal/adapter/           публичные API (countriesnow, worldbank, cityapi) и MSP-агрегаторы
+internal/adapter/           публичные API (wikivoyage, overpass, countriesnow, worldbank, cityapi) и MSP-агрегаторы
 internal/handler/           REST, WebSocket, push, admin, features (favorites/alerts/calendar)
 internal/service/           бизнес-логика, синхронизация, избранное, алерты цен, календарь
 internal/repository/        PostgreSQL, upsert, пагинация, favorites/price_alerts

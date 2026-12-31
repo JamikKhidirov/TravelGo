@@ -43,9 +43,17 @@ Check "swagger UI + YAML" {
         $yamlText.Contains("/api/v1/favorites") -and $yamlText.Contains("/api/v1/tickets/calendar") -and $yamlText.Contains("/api/v1/price-alerts")
 }
 
-Check "sources (140)" {
+Check "sources (142)" {
     $r = Get-Json "/api/v1/sources"
-    $r.data.Count -eq 140
+    $r.data.Count -eq 142 -and $r.meta.count -eq 142
+}
+
+Check "public tour APIs (wikivoyage + osm_overpass)" {
+    $r = Get-Json "/api/v1/sources"
+    $wv = $r.data | Where-Object { $_.name -eq "wikivoyage" }
+    $osm = $r.data | Where-Object { $_.name -eq "osm_overpass" }
+    $wv.kind -eq "public-api" -and -not $wv.requires_api_key -and $wv.destinations -and $wv.tours -and
+        $osm.kind -eq "public-api" -and -not $osm.requires_api_key -and $osm.destinations -and $osm.tours
 }
 
 Check "destinations / tours / events / packages" {

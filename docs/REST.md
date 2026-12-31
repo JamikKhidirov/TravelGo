@@ -246,15 +246,39 @@ curl http://localhost:8080/api/v1/sources
       "hotels": true
     }
   ],
-  "meta": { "count": 140 }
+  "meta": { "count": 142 }
 }
 ```
 
 `kind` принимает значения `public-api` (реальный HTTP-источник) и `msp`
-(локальный агрегатор или внешний MSP через REST/gRPC). В каталоге 140
-источников (139 без `mock_msp_server`): 5 публичных API, 125 региональных MSP,
-8 базовых MSP и 2 внешние интеграции (`rest_demo_msp`, `grpc_demo_msp`).
-Полный справочник источников, лимитов и маппинга в БД — [docs/SOURCES.md](SOURCES.md).
+(локальный агрегатор или внешний MSP через REST/gRPC). В каталоге 142
+источника (141 без `mock_msp_server`): 7 публичных API (CityAPI, CountriesNow,
+World Bank, CountryJSON, Open Countries, Wikivoyage, OpenStreetMap Overpass),
+125 региональных MSP, 8 базовых MSP и 2 внешние интеграции (`rest_demo_msp`,
+`grpc_demo_msp`). Полный справочник источников, лимитов и маппинга в БД —
+[docs/SOURCES.md](SOURCES.md).
+
+### Публичные данные о турах и поездках
+
+Новые публичные адаптеры не требуют ключей и складывают данные в общий каталог:
+
+- `wikivoyage` (`kind=public-api`) — 40 направлений и 40 городских туров:
+  реальные описания, координаты и фото из Wikivoyage API.
+- `osm_overpass` (`kind=public-api`) — 10 направлений и 20 туров: реальные
+  достопримечательности, музеи, галереи и смотровые площадки из OpenStreetMap
+  Overpass API с координатами, адресами и ODbL-атрибуцией.
+
+Оба источника отдают данные через уже существующие публичные эндпоинты
+`GET /api/v1/destinations`, `GET /api/v1/destinations/{id}`,
+`GET /api/v1/tours`, `GET /api/v1/tours/search`, `GET /api/v1/tours/featured`.
+В каждом объекте есть поля `source` (`wikivoyage` / `osm_overpass`) и
+`external_id`, по которым можно отфильтровать выдачу на клиенте:
+
+```bash
+curl "http://localhost:8080/api/v1/tours/search?q=Moscow"
+curl "http://localhost:8080/api/v1/destinations?page_size=100"
+curl "http://localhost:8080/api/v1/sources"
+```
 
 `POST /api/v1/sync` (и `/api/v1/admin/sync`) требует роль `admin` и возвращает отчёт:
 
@@ -697,6 +721,7 @@ curl "http://localhost:8080/api/v1/tickets/search?q=Paris"
 curl "http://localhost:8080/api/v1/tickets/russian?page_size=20"
 curl "http://localhost:8080/api/v1/destinations/search?q=Sochi&country=Russia"
 curl "http://localhost:8080/api/v1/tours/search?q=Moscow"
+curl "http://localhost:8080/api/v1/tours?page_size=50"
 curl "http://localhost:8080/api/v1/tickets?source=ru_rail_msp_server&currency=RUB&sort=price_asc"
 curl "http://localhost:8080/api/v1/tickets/russian?source=ru_air_msp_server&lang=en&page_size=10"
 curl "http://localhost:8080/api/v1/tickets?country=%D0%A0%D0%BE%D1%81%D1%81%D0%B8%D1%8F&carrier=%D0%A0%D0%96%D0%94"

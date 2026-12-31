@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/google/uuid"
 	"go-travel/internal/model"
 )
 
@@ -65,5 +66,30 @@ func TestSourcesEmpty(t *testing.T) {
 	svc := NewSyncService(nil)
 	if got := svc.Sources(); len(got) != 0 {
 		t.Fatalf("sources = %v, want empty", got)
+	}
+}
+
+func TestResolveTourDestination(t *testing.T) {
+	first := uuid.New()
+	second := uuid.New()
+	storedFirst := uuid.New()
+	storedSecond := uuid.New()
+	ids := []uuid.UUID{storedFirst, storedSecond}
+	idMap := map[uuid.UUID]uuid.UUID{
+		first:  storedFirst,
+		second: storedSecond,
+	}
+
+	if got := resolveTourDestination(second, idMap, ids, 0); got != storedSecond {
+		t.Fatalf("mapped destination = %s, want %s", got, storedSecond)
+	}
+	if got := resolveTourDestination(uuid.Nil, idMap, ids, 2); got != storedFirst {
+		t.Fatalf("modulo fallback = %s, want %s", got, storedFirst)
+	}
+	if got := resolveTourDestination(uuid.New(), idMap, ids, 1); got != storedSecond {
+		t.Fatalf("unknown fallback = %s, want %s", got, storedSecond)
+	}
+	if got := resolveTourDestination(first, idMap, nil, 0); got != uuid.Nil {
+		t.Fatalf("empty destinations = %s, want nil", got)
 	}
 }
